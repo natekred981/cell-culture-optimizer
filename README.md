@@ -177,10 +177,11 @@ believer layouts, and only those.
 **The kriging believer does what it was built to do, and it doesn't show up in
 the score.** It spreads a plate about 1.9× wider than naive top-k — 0.42 against
 0.22 — which is a large and perfectly reproducible difference in the plates
-themselves. It does not become a difference in outcome. Naive leads by 0.230 at
-ten wells per plate; the believer leads by 0.590 at five. Both sit inside the
-standard error of their difference (0.38 and 0.46), and they point opposite
-ways, which is what a non-result looks like.
+themselves. It does not become a difference in outcome. Naive leads by
+0.231 ± 0.322 at ten wells per plate, yet wins only 13 of 30 seeds; the
+believer leads by 0.590 ± 0.426 at five, where the seeds split evenly. Neither
+difference reaches twice its standard error, and they point opposite ways,
+which is what a non-result looks like.
 
 So the clustering argument is sound, visible in the plates, and unsupported as
 a claim about results at this budget. It is tempting to pick whichever row
@@ -200,8 +201,13 @@ that recovers from a bad start.
 
 ### Two bugs were holding this table up
 
-Every number above moved when `src/batch.py` was fixed, and both faults were
-the same kind: code that claimed an equivalence it did not have.
+Every number above moved when `src/batch.py` was fixed, bar one, and both
+faults were the same kind: code that claimed an equivalence it did not have.
+
+The exception is the one-round believer row, which could not have moved: with a
+single round the old and new seed offsets are both zero, and that path already
+snapped its candidates. It is the control this section did not plan for — the
+one row the fix had no way of reaching, and did not.
 
 `run_batch_optimization`'s docstring said `batch_size=1` reproduced the
 sequential loop. It did not — the two paths seeded the acquisition search
@@ -275,7 +281,7 @@ starting data:
 Naive wins 12 of 16 seeds and the paired difference is −2.74 ± 0.97. The
 believer is not merely unproven in six dimensions; it is clearly worse. This is
 the one believer-versus-naive comparison in the project that is not a
-non-result, and unlike finding 3's it is several standard errors wide.
+non-result, and unlike finding 3's it is nearly three standard errors wide.
 
 The reason is that spreading out is only free when the space is worth covering,
 and in six nutrients it is not. Nutrient effects multiply, so a well with any
