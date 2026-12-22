@@ -37,6 +37,16 @@ At ξ = 0.01 the optimizer is a coin flip against picking points at random
 (11.499 vs 11.432, against a spread of ~0.9). Raising ξ above the noise floor is
 what makes it an optimizer.
 
+![Where each method spent its 10 experiments](figures/search_paths.png)
+
+One run, laid out three ways (`python -m src.plot_search`). The background is the
+true response surface; the optimizer never sees it. At ξ = 0.01 all ten
+experiments land on the right-hand boundary of the search box — the model keeps
+betting on a fold change it has already resolved, never tests the interior, and
+recommends a point 16 mM from the optimum. At ξ = 1.5 the same code spends its
+budget across the box and lands beside the peak. Random search covers the space
+but has no reason to concentrate anywhere, so it finishes near the edge too.
+
 Two things worth noticing:
 
 **The win is in the variance, not the mean.** At ξ = 1.5 the mean improves by
@@ -193,6 +203,8 @@ src/model.py                  Gaussian process fit
 src/acquisition.py            Expected Improvement
 src/optimizer.py              the experiment-picking loop
 src/evaluation.py             EI vs random vs do-nothing
+src/plot_search.py            draws figures/search_paths.png
+figures/search_paths.png      where each method spent its experiments
 tests/test_simulation.py      14 tests over the surface and the lab interface
 ```
 
@@ -212,7 +224,8 @@ retuned surface and don't restate the answer the optimizer is searching for.
 ## Next
 
 - Chase the remaining edge-of-grid recommendation, the source of the worst case.
-- Plot where each method placed its 10 experiments — the clustering under a low
-  ξ is much easier to see than to describe.
+  The figure above suggests why it happens: uncertainty is highest where the data
+  runs out, which is the boundary, and nothing in EI penalises a point for
+  sitting there.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
