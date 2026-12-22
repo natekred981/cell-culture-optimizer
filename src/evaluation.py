@@ -105,16 +105,28 @@ def compare(seeds=range(15), n_iterations=10, n_start_wells=None,
 
 # How the same 10-experiment budget can be laid out, from fully sequential to a
 # single plate chosen up front. Feedback rounds fall as the plates get bigger.
+#
+# Each of the two plate sizes carries a naive counterpart, so the believer is
+# compared against naive top-k at both. One pair alone cannot say whether a
+# difference is a property of the strategy or of that plate size -- and the two
+# pairs disagree, which is the finding.
 PLATE_LAYOUTS = {
     "10 rounds of 1": dict(batch_size=1, n_rounds=10),
     "5 rounds of 2": dict(batch_size=2, n_rounds=5),
     "2 rounds of 5": dict(batch_size=5, n_rounds=2),
+    "2 rounds of 5, naive": dict(batch_size=5, n_rounds=2, strategy="naive"),
     "1 round of 10": dict(batch_size=10, n_rounds=1),
     "1 round of 10, naive": dict(batch_size=10, n_rounds=1, strategy="naive"),
 }
 
+# Thirty rather than the fifteen the other comparisons use: the believer and
+# naive rows sit a few tenths apart with standard deviations above one, so
+# fifteen seeds cannot separate them. The README's finding 3 quotes this table
+# at 30, and the default is here so that running the harness reproduces it.
+BATCHING_SEEDS = range(30)
 
-def compare_batching(seeds=range(15), n_start_wells=5, layouts=PLATE_LAYOUTS,
+
+def compare_batching(seeds=BATCHING_SEEDS, n_start_wells=5, layouts=PLATE_LAYOUTS,
                      panel=TWO_NUTRIENT):
     """What does choosing experiments in parallel cost, against the same budget?
 
@@ -176,7 +188,8 @@ if __name__ == "__main__":
         print(f"\n=== Two nutrients, from {label} ===")
         print(summarize(compare(n_start_wells=n_start_wells)))
 
-    print("\n=== The same 10 experiments, laid out in plates (5 starting wells) ===")
+    print(f"\n=== The same 10 experiments, laid out in plates "
+          f"(5 starting wells, {len(BATCHING_SEEDS)} seeds) ===")
     batched = compare_batching()
     per_layout = batched.groupby("layout", sort=False)
     table = summarize(batched, by="layout")
