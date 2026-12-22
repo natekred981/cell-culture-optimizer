@@ -178,8 +178,8 @@ worst case and call it a win for the believer — one run out of thirty, in the
 layout with the widest spread of outcomes. That is the number I would have
 reported if I had gone looking for a result instead of a measurement.
 
-What would settle it is a problem where crowding actually costs something.
-See finding 4.
+What would settle it is a problem where crowding actually costs something. Six
+nutrients turned out to settle it in the opposite direction — see finding 4.
 
 **One round is where it gets dangerous either way.** Both single-plate worst
 cases are the worst numbers in this project. The mechanism is visible in the
@@ -218,6 +218,50 @@ of components, not two.
 Note that nobody here gets near what the two-nutrient runs reach. Sixty wells
 in six dimensions is not enough to find the optimum of this surface — it is
 enough to get most of the way, which is what a real screen is for.
+
+### The believer's spreading is a two-nutrient luxury
+
+Finding 3 left the kriging believer unproven: it spread plates 1.7× wider than
+naive top-k and that never became a better score. Six nutrients was supposed to
+be where the clustering it prevents finally costs something.
+
+It is the opposite. Thirty wells on one plate, 16 seeds, paired on identical
+starting data:
+
+| strategy | mean | std | worst | plate spread |
+|---|---|---|---|---|
+| naive top-k | **7.419** | 2.574 | 2.173 | 0.295 |
+| kriging believer | 4.524 | 2.722 | 1.058 | 0.554 |
+
+Naive wins 11 of 16 seeds and the paired difference is −2.90 ± 1.07. The
+believer is not merely unproven in six dimensions; it is clearly worse.
+
+The reason is that spreading out is only free when the space is worth covering,
+and in six nutrients it is not. Nutrient effects multiply, so a well with any
+one nutrient starved or toxic grows barely at all. Sampling the box uniformly:
+
+| | median growth factor | below 10% of the best | below 50% |
+|---|---|---|---|
+| 2 nutrients | 0.713 | 0.3% | 28% |
+| 6 nutrients | 0.296 | 11% | 77% |
+
+Three-quarters of the six-nutrient box grows below half the best, against a
+quarter in two. A strategy that deliberately pushes wells apart spends most of
+a plate in that dead volume. Crowding around the model's believed optimum —
+the behaviour the believer exists to prevent — keeps wells where growth is,
+and from a screen that small, staying in the live region beats mapping the box.
+
+**This inverts the usual advice.** Batch-BO methods are motivated by the
+redundancy of naive top-k, and that motivation gets more compelling as
+dimension rises, since there is more space to cover. Here the opposite holds,
+because what rises with dimension is not just the space but the fraction of it
+that is useless. Which effect wins is a property of the surface, not of the
+algorithm, and it is cheap to measure and easy to assume.
+
+The believer is still the default in `src/batch.py`, since it is level in two
+nutrients and that is the problem the module was written for. Whether to keep
+it there is a real open question, and finding 3's layouts are the way to ask it
+of any new panel.
 
 ### Enumeration had to go, and that cost something
 
@@ -507,19 +551,23 @@ the optimizer is searching for.
 ## Next
 
 - Tune ξ rather than guessing it. 1.5 was chosen as "comfortably above the noise
-  floor" and works, but nothing here shows it is the best choice; scaling it with
-  the GP's own noise estimate would be principled instead of hand-set.
+  floor" and works, but nothing here shows it is the best choice. It is the last
+  hand-set number in a project whose argument is "measure, don't assume", and the
+  GP's own noise estimate is sitting right there.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
-- Try local penalisation against the kriging believer. The believer's weakness
-  is visible in finding 3: it collapses uncertainty around points a wrong model
-  likes, so a bad first round makes it confident rather than curious.
+- Settle the batch strategy per panel rather than choosing one up front.
+  Finding 4 has the kriging believer losing badly in six nutrients because it
+  spreads wells into dead space, while finding 3 has it level in two. Local
+  penalisation with a radius fitted to the data would spread a plate only as
+  far as the live region extends, which is the thing that actually differs
+  between the two panels.
 - Seed the first plate by space-filling rather than by EI. Nothing can be
   believed about a surface fitted to five wells, which is exactly when one-round
   batching fails worst.
 - Push past six nutrients. Nothing in the pipeline assumes a dimension now, and
   real media have tens of components; the open question is where the GP itself
   gives out and something sparser is needed.
-- Give the ξ margin the same treatment as the search box. It is still the one
-  hand-set number in a project whose argument is "measure, don't assume", and
-  the GP's own noise estimate is sitting right there.
+- Measure the dead-volume fraction as a design input. It predicted the batching
+  result in finding 4 and costs one Sobol sweep of the simulator, so it may be
+  worth computing for a panel before choosing how to spend a plate.
