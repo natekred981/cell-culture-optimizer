@@ -124,9 +124,10 @@ not "what is the best next well?" but "what are the best ten wells, chosen
 before any of them is run?"
 
 Expected Improvement cannot answer that. It scores a *single* next point, so
-taking its top ten candidates returns ten neighbours of the same maximum: the
-score has no way to know the first nine are already spoken for. Ten wells spent
-re-measuring one spot is close to spending one.
+its top ten candidates all sit around the same maximum: the score has no way to
+know the first nine are already spoken for. In practice they land in a band
+rather than on a point — the candidates come from a Sobol cloud, not a dense
+lattice — but it is still one region of the box measured ten times.
 
 `src/batch.py` uses the **kriging believer** instead. After choosing a point it
 adds that point to the model as if it had already been run and returned exactly
@@ -135,7 +136,7 @@ about the mean, but it collapses the uncertainty around that point, so the next
 pick has to look elsewhere. The lies are never run and never recorded.
 
 Every row below spends exactly 10 experiments on identical starting data over
-15 seeds. The only difference is how many times the model sees results and
+30 seeds. The only difference is how many times the model sees results and
 reacts before committing the rest:
 
 | layout | mean | std | worst | plate spread | lab days |
@@ -143,8 +144,9 @@ reacts before committing the rest:
 | 10 rounds of 1 | 12.241 | 0.143 | 11.828 | 0.369 | 30 |
 | 5 rounds of 2 | 12.079 | 0.462 | 9.989 | 0.378 | 15 |
 | 2 rounds of 5 | 11.808 | 0.829 | 8.765 | 0.422 | 6 |
+| 2 rounds of 5, naive | 11.680 | 0.795 | 10.063 | **0.251** | 6 |
 | 1 round of 10 | 11.368 | 1.726 | 4.079 | 0.434 | 3 |
-| 1 round of 10, naive top-10 | 11.354 | 2.082 | **1.753** | **0.254** | 3 |
+| 1 round of 10, naive | 11.354 | 2.082 | 1.753 | **0.254** | 3 |
 
 Spread is the mean distance between the wells on a plate, as a fraction of the
 box, so it means the same thing whichever nutrients are involved.
@@ -160,13 +162,24 @@ sequential performance for half the calendar time; five per round keeps 96.5%
 for a fifth of it. For a real lab that trade is worth making, and it is the kind
 of question this harness exists to answer.
 
-**The believer's value is in the tail, not the mean.** At a single round it is
-level with naive top-10 on average — 11.368 against 11.354 — which is not the
-result the spread column would lead you to expect. The difference is in what
-happens when things go wrong: naive's worst run scores **1.753**, barely above
-the 1,000 cells it started with, against the believer's 4.079. Ten wells
-crammed into one region can miss everything; ten spread across the box cannot
-all be wrong. The mean hides this completely, and a plate is run once.
+**The kriging believer does what it was built to do, and it doesn't show up in
+the score.** It spreads a plate about 1.7× wider than naive top-k at both plate
+sizes — 0.42 against 0.25 — which is a large and perfectly reproducible
+difference in the plates themselves. It does not become a difference in
+outcome. The believer leads by 0.128 at five wells per plate and by 0.014 at
+ten, both comfortably inside the standard error (about 0.15 and 0.32 at 30
+seeds), and the worst cases disagree about which strategy is safer: the
+believer's tail is much better at one round (4.079 against 1.753) and worse at
+two (8.765 against 10.063).
+
+So the clustering argument is sound, visible in the plates, and unsupported as
+a claim about results at this budget. It is tempting to quote the one-round
+worst case and call it a win for the believer — one run out of thirty, in the
+layout with the widest spread of outcomes. That is the number I would have
+reported if I had gone looking for a result instead of a measurement.
+
+What would settle it is a problem where crowding actually costs something.
+See finding 4.
 
 **One round is where it gets dangerous either way.** Both single-plate worst
 cases are the worst numbers in this project. The mechanism is visible in the
@@ -202,9 +215,9 @@ optimization: in two dimensions it is a marginal improvement that a careful
 grid would match, and the reason to reach for it is that real media have tens
 of components, not two.
 
-Note that nobody gets near 12.43 here. Sixty wells in six dimensions is not
-enough to find the optimum of this surface — it is enough to get most of the
-way, which is what a real screen is for.
+Note that nobody here gets near what the two-nutrient runs reach. Sixty wells
+in six dimensions is not enough to find the optimum of this surface — it is
+enough to get most of the way, which is what a real screen is for.
 
 ### Enumeration had to go, and that cost something
 
@@ -323,8 +336,8 @@ one-nutrient problems:
 
 - **Transferrin × selenium.** Iron arrives on transferrin, and selenium is the
   cofactor for the enzymes that handle the resulting oxidative load. The best
-  transferrin dose moves from 6.85 µg/mL when selenium is replete down to 3.62
-  when it is scarce — you cannot read either off the data without the other.
+  transferrin dose nearly doubles between scarce and replete selenium — you
+  cannot read either nutrient off the data without the other.
 - **Insulin × FGF2.** Partly redundant mitogenic pathways, blended between
   "both required" and "either will do". This one changes the height of the
   surface rather than where its peak sits.
@@ -404,10 +417,12 @@ Two controls run alongside: **random search**, which spends the same budget on
 uniformly random points, and **no new experiments**, which recommends from the
 starting wells alone and shows what the budget actually bought.
 
-The exact optimum is not quoted anywhere in this README or in the code that
-searches for it. It is visible as the `peak=` defaults in `simulation.py` if you
-want to check the optimizer's work; accuracy is reported here as distance from
-it instead.
+No optimum — a concentration or the fold change at it — is quoted in this
+README or in the code that searches for one. They are visible as the first
+entry of each nutrient's tuple in `simulation.py` if you want to check the
+optimizer's work; accuracy is reported here as distance from the peak and as
+confirmed fold change instead. The tests find the peaks by scanning rather than
+by hardcoding them, so they stay honest too.
 
 ## Results in full
 
