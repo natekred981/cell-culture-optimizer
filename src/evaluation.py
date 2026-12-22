@@ -146,7 +146,7 @@ def summarize(results, by="method"):
             .round(3))
 
 
-def relevance_ranking(panel, n_wells, seeds=range(8)):
+def relevance_ranking(panel, n_wells, seeds=range(20)):
     """How the GP ranks the nutrients by influence, and how much it agrees with
     itself across independent screens of the same size.
 

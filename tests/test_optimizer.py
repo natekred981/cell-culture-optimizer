@@ -13,10 +13,10 @@ these tests keep working if the biology is retuned.
 import numpy as np
 import pytest
 
-from src.evaluation import starting_data
+from src.evaluation import confirm, starting_data
 from src.generate_dataset import GLUCOSE_MM, GLUTAMINE_MM
 from src.optimizer import SEARCH_BOUNDS, build_grid, run_optimization
-from src.panel import TWO_NUTRIENT
+from src.panel import TWO_NUTRIENT, Nutrient, Panel
 from src.simulation import simulation_formula
 
 (G_LO, G_HI), (Q_LO, Q_HI) = SEARCH_BOUNDS
@@ -70,18 +70,40 @@ def test_the_box_does_not_shrink_with_the_starting_data(seed):
     assert start.glucose_mM.max() <= G_HI
 
 
-def test_a_lopsided_starting_sample_still_reaches_the_optimum():
+def data_derived_panel(start):
+    """The bug finding 2 is about: bounds read off the wells already run."""
+    return Panel("data-derived", tuple(
+        Nutrient(n.name, float(start[n.name].min()), float(start[n.name].max()),
+                 n.label, n.step)
+        for n in TWO_NUTRIENT.nutrients))
+
+
+def test_a_data_derived_box_can_exclude_the_optimum():
     """Seed 8 draws five wells that all sit above the optimum in glutamine.
 
-    Under the old data-derived box this run searched glutamine 4.5-7.5 mM, could
-    not reach the optimum at any iteration, and recommended the boundary 16 mM
-    away. It is the regression case for the whole module.
+    Pure geometry, no model: if the box comes from the sample, the answer can
+    be outside it before a single experiment is chosen. Asserted on the
+    geometry rather than on how much the mistake costs, because the cost
+    depends on the rest of the pipeline and has already changed once.
     """
     start = starting_data(5, seed=8)
     assert start.glutamine_mM.min() > PEAK_Q, "seed 8 no longer sets up the bug"
 
-    _, (g, q) = run_optimization(start, seed=8, verbose=False)
-    assert np.hypot(g - PEAK_G, q - PEAK_Q) < 5.0
+    bad = data_derived_panel(start)
+    assert not (bad.bounds[1, 0] <= PEAK_Q <= bad.bounds[1, 1]), \
+        "the data-derived box should miss the optimum here"
+    assert TWO_NUTRIENT.bounds[1, 0] <= PEAK_Q <= TWO_NUTRIENT.bounds[1, 1]
+
+    # Searching the cramped box pins the recommendation to its wall.
+    _, x = run_optimization(start, seed=8, panel=bad, verbose=False)
+    assert x[1] == pytest.approx(bad.bounds[1, 0]), "expected to press the wall"
+
+
+def test_a_lopsided_screen_still_produces_a_good_formulation():
+    """The same screen, searched over the assay's own range, recovers."""
+    start = starting_data(5, seed=8)
+    _, x = run_optimization(start, seed=8, verbose=False)
+    assert confirm(x, TWO_NUTRIENT) > 12.0
 
 
 @pytest.mark.parametrize("seed", range(15))

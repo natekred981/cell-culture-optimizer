@@ -1,18 +1,21 @@
 # Cell Culture Optimizer
 
-Find the glucose and glutamine concentrations that make chicken skeletal muscle
-cells (myoblasts) grow best, using as few experiments as possible.
+Find the medium formulation that makes chicken skeletal muscle cells
+(myoblasts) grow best, using as few experiments as possible.
 
 Wet-lab experiments are slow and expensive, so a **simulator** stands in for the
-lab: give it a glucose and a glutamine concentration and it returns a noisy cell
-count after 72 hours. Starting from 20 wells, a Gaussian process models the
-response surface and Expected Improvement picks the next 10 wells to run.
+lab: hand it a formulation and it returns a noisy cell count after 72 hours.
+A Gaussian process models the response surface and Expected Improvement picks
+which wells to run next. Two problems share the machinery — glucose × glutamine,
+where the whole surface can be drawn and checked by eye, and a six-nutrient
+serum-free formulation (adding insulin, transferrin, selenium and FGF2) where
+it cannot.
 
 The interesting part isn't the model — a GP with Expected Improvement is
 textbook. It's what the evaluation harness found once the optimizer was
 measured against controls instead of assumed to work: two bugs that raised no
-error and looked fine in a plot, and then a third result about how the budget
-should be spent once you admit that a lab runs wells in parallel.
+error and looked fine in a plot, then what happens when a lab runs wells in
+parallel, and what changes when the problem stops being two-dimensional.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -30,14 +33,14 @@ with a 10-experiment budget. Only ξ differs:
 
 | | mean fold change | std | worst run | recommended an edge | median miss |
 |---|---|---|---|---|---|
-| ξ = 0.01 | 11.611 | 1.041 | 8.666 | 2 of 15 | 5.19 mM |
-| **ξ = 1.5** | **12.105** | **0.365** | **11.186** | **0 of 15** | **4.07 mM** |
-| random search | 11.812 | 0.778 | 10.046 | 0 of 15 | — |
-| no new experiments | 7.185 | 3.669 | 1.639 | — | — |
+| ξ = 0.01 | 11.668 | 0.685 | 10.363 | 2 of 15 | 5.28 mM |
+| **ξ = 1.5** | **12.232** | **0.164** | **11.737** | **0 of 15** | **3.05 mM** |
+| random search | 11.815 | 0.767 | 10.077 | 0 of 15 | — |
+| no new experiments | 7.200 | 3.606 | 1.639 | — | — |
 
-At ξ = 0.01 the optimizer is *worse than picking points at random* — 11.611
-against 11.812, with a wider spread and a worse worst case. All that machinery,
-and it loses to a random number generator. Raising ξ above the noise floor is
+At ξ = 0.01 the optimizer is barely distinguishable from picking points at
+random — 11.668 against 11.815, and behind on the mean. All that machinery, and
+it does not beat a random number generator. Raising ξ above the noise floor is
 what makes it an optimizer.
 
 ![Where each method spent its 10 experiments](figures/search_paths.png)
@@ -52,12 +55,11 @@ evenly but has no reason to concentrate anywhere, so it finishes about 11 mM out
 
 Two things worth noticing:
 
-**The win is mostly in the variance, not the mean.** At ξ = 1.5 the mean
-improves by 0.29 over random search — but the standard deviation halves, from
-0.78 to 0.37, and the worst run rises from 10.05 to 11.19. A lab runs the
-recommendation once; it doesn't get to average over fifteen parallel universes,
-so reliability matters more than the average. Quoting only the means would have
-made this look like a rounding error.
+**The win is as much in the variance as in the mean.** At ξ = 1.5 the mean
+improves by 0.42 over random search, and the standard deviation falls by a
+factor of five, from 0.77 to 0.16; the worst run rises from 10.08 to 11.74. A
+lab runs the recommendation once; it doesn't get to average over fifteen
+parallel universes, so reliability matters more than the average.
 
 **Five seeds were not enough to see any of this.** An earlier run at 5 seeds
 showed no variance gap at all and ranked the methods differently. Five samples
@@ -66,9 +68,9 @@ be the whole story.
 
 ## Finding 2: the search box was inferred from the data, so it could exclude the answer
 
-With ξ fixed, 1 run in 15 still recommended a point hard against the edge of the
-search box, and that run was the worst case. The acquisition function turned out
-not to be at fault.
+With ξ fixed, runs still turned up recommendations sitting hard against the
+edge of the search box, and those runs were the worst cases. The acquisition
+function turned out not to be at fault.
 
 `build_grid` used to take the candidate box from the min and max of the wells
 observed so far. That reads as harmless — search where you have data — but the
@@ -77,25 +79,41 @@ wells drawn out of 20, it collapsed:
 
 | seed | glucose box | glutamine box | optimum inside? | recommended | miss |
 |---|---|---|---|---|---|
-| 8 | 8.0–35.0 | **4.5–7.5** | **no** | (35.0, 4.50) | 16.3 mM |
-| 10 | **2.0–16.0** | 1.5–7.5 | **no** | (16.0, 3.77) | 2.7 mM |
-| 11 | 2.0–20.0 | 1.5–7.5 | on the rim | (20.0, 3.87) | 1.3 mM |
+| 8 | 8.0–35.0 | **4.5–7.5** | **no** | (21.5, 4.50) | 2.8 mM |
+| 10 | **2.0–16.0** | 1.5–7.5 | **no** | (16.0, 3.95) | 2.7 mM |
+| 13 | 2.0–20.0 | 0.5–7.5 | on the rim | (20.0, 3.30) | 1.4 mM |
 
 Seed 8 drew five wells that all had glutamine at 4.5 mM or above, so the box
 started above the optimum and the optimizer could not reach it at any point in
-the run. Pressing against the nearest wall was the correct response to the
-question it was asked. The optimizer was not failing to find the answer; the
-answer had been excluded from the search.
+the run — note the recommendation pinned to exactly 4.50, the nearest the box
+allows. Pressing against the wall was the correct response to the question it
+was asked. The optimizer was not failing to find the answer; the answer had
+been excluded from the search.
 
 The fix is one line of intent: the box is the range of concentrations the assay
-can prepare, fixed before any well is run, and it now comes from the
-experimental design rather than from the data. Edge recommendations went from
-2 of 15 to **0 of 15**, the worst run from 8.67 to 11.19.
+can prepare, fixed before any well is run, and it comes from the experimental
+design rather than from the data. Recommendations pinned to a wall go from 3 of
+15 to **0 of 15**.
 
-This one helped every arm, not just the Bayesian one — random search was
-drawing from the same collapsed box. That's the argument for having controls at
-all: a bug in shared infrastructure moves every number, and without a baseline
-to move alongside it you would read it as a property of your method.
+**The honest size of this one has shrunk.** When it was found, the collapsed box
+was doing real damage — the worst run scored 8.67 against 11.19 with the box
+fixed. Re-measured against the current pipeline, the same bug costs 12.144
+versus 12.232, barely more than a tenth of a fold change. The later work
+(finding 4's preparable-dose constraint in particular) placed experiments well
+enough that a cramped box stopped mattering much.
+
+That is worth saying plainly rather than quietly keeping the better-sounding
+old numbers: **the cost of a bug depends on the rest of the system**, and a
+fix's measured value can evaporate when something else improves. The structural
+problem is unchanged — seed 8 still cannot reach its answer — and it would bite
+hard again on a screen that happened to sit further from the optimum. But the
+number that made it look urgent was a property of the pipeline it was found in.
+
+The fix also helped every arm, not just the Bayesian one — random search was
+drawing from the same collapsed box. That is the argument for having controls
+at all: a bug in shared infrastructure moves every number, and without a
+baseline moving alongside it you would read the change as a property of your
+method.
 
 ## Finding 3: what matters is rounds of feedback, not experiments
 
@@ -122,36 +140,135 @@ reacts before committing the rest:
 
 | layout | mean | std | worst | plate spread | lab days |
 |---|---|---|---|---|---|
-| 10 rounds of 1 | 12.105 | 0.365 | 11.186 | 13.9 mM | 30 |
-| 5 rounds of 2 | 11.932 | 0.522 | 10.384 | 14.7 mM | 15 |
-| 2 rounds of 5 | 11.505 | 1.014 | 8.827 | 14.1 mM | 6 |
-| 1 round of 10 | 11.041 | 2.113 | 4.123 | 13.4 mM | 3 |
-| 1 round of 10, naive top-10 | 10.696 | 1.404 | 6.688 | **4.5 mM** | 3 |
+| 10 rounds of 1 | 12.241 | 0.143 | 11.828 | 0.369 | 30 |
+| 5 rounds of 2 | 12.079 | 0.462 | 9.989 | 0.378 | 15 |
+| 2 rounds of 5 | 11.808 | 0.829 | 8.765 | 0.422 | 6 |
+| 1 round of 10 | 11.368 | 1.726 | 4.079 | 0.434 | 3 |
+| 1 round of 10, naive top-10 | 11.354 | 2.082 | **1.753** | **0.254** | 3 |
 
-The spread column confirms the mechanism the believer was built to prevent:
-naive top-10 places its wells 4.5 mM apart on average, a third of the distance
-every other layout manages, and finishes last.
+Spread is the mean distance between the wells on a plate, as a fraction of the
+box, so it means the same thing whichever nutrients are involved.
 
 **Feedback is the scarce resource, not wells.** The experiments are held fixed
-and performance still falls monotonically as rounds are removed — 12.105 to
-11.041 — while the standard deviation grows almost sixfold. What the sequential
+and performance still falls monotonically as rounds are removed — 12.241 to
+11.368 — while the standard deviation grows twelvefold. What the sequential
 loop was buying was never the ten measurements; it was the nine chances to
 change its mind.
 
-**But most of that is recoverable cheaply.** Two wells per round keeps 98.6% of
-sequential performance for half the calendar time; five per round keeps 95% for
-a fifth of it. For a real lab that trade is worth making, and it is the kind of
-question this harness exists to answer.
+**But most of that is recoverable cheaply.** Two wells per round keeps 98.7% of
+sequential performance for half the calendar time; five per round keeps 96.5%
+for a fifth of it. For a real lab that trade is worth making, and it is the kind
+of question this harness exists to answer.
 
-**One round is where it gets dangerous.** The single-plate worst case, 4.123, is
-the worst number anywhere in this project — worse than the naive strategy it
-beats on average. Seed 14 explains it: its five starting wells all land in the
-low-growth corner, the GP fitted to them puts the peak near (8 mM, 1.5 mM), and
-with no feedback the believer commits all ten wells to that corner, marching
-along glutamine = 0.5 mM. Collapsing uncertainty around points a wrong model
-likes makes it confident in the wrong place, and nothing comes back to correct
-it until the budget is gone. Batching doesn't just cost you accuracy on average;
-it removes the mechanism that recovers from a bad start.
+**The believer's value is in the tail, not the mean.** At a single round it is
+level with naive top-10 on average — 11.368 against 11.354 — which is not the
+result the spread column would lead you to expect. The difference is in what
+happens when things go wrong: naive's worst run scores **1.753**, barely above
+the 1,000 cells it started with, against the believer's 4.079. Ten wells
+crammed into one region can miss everything; ten spread across the box cannot
+all be wrong. The mean hides this completely, and a plate is run once.
+
+**One round is where it gets dangerous either way.** Both single-plate worst
+cases are the worst numbers in this project. The mechanism is visible in the
+runs that produce them: five starting wells land in a low-growth corner, the GP
+fitted to them puts the peak in that corner, and with no feedback the whole
+plate is committed there. Nothing comes back to correct it until the budget is
+gone. Batching doesn't just cost accuracy on average; it removes the mechanism
+that recovers from a bad start.
+
+## Finding 4: the advantage over random search is a function of dimension
+
+Two nutrients is a gentle problem. Ten experiments spent at random cover a
+rectangle well enough that random search is a respectable control — it loses to
+Bayesian optimization by 0.42 fold change, which is real but hardly a reason to
+build anything.
+
+Six nutrients is the problem the literature actually works on, and it is a
+different animal. The same budget covers a vanishing fraction of the space,
+nothing can be read off one nutrient at a time because the surface does not
+separate, and the narrow nutrient (selenium) is easy to miss entirely.
+
+Thirty wells of a space-filling screen, then thirty more experiments, 8 seeds:
+
+| method | mean | std | worst |
+|---|---|---|---|
+| bayesian | 9.893 | 1.350 | 7.587 |
+| random | 7.898 | 1.636 | 5.910 |
+| no new experiments | 5.768 | 2.539 | 1.017 |
+
+**The gap over random search goes from 0.42 to 1.99 — nearly fivefold — for the
+same machinery on a harder problem.** That is the honest case for Bayesian
+optimization: in two dimensions it is a marginal improvement that a careful
+grid would match, and the reason to reach for it is that real media have tens
+of components, not two.
+
+Note that nobody gets near 12.43 here. Sixty wells in six dimensions is not
+enough to find the optimum of this surface — it is enough to get most of the
+way, which is what a real screen is for.
+
+### Enumeration had to go, and that cost something
+
+The two-nutrient loop scored a 120 × 120 grid and took the argmax. The same
+resolution over six nutrients is 120⁶, about three trillion candidates, so the
+grid was replaced with a Sobol cloud plus local polishing.
+
+Switching cost accuracy, which was not expected. Same code, same seeds, 30 of
+them, only the maximiser swapped:
+
+| maximiser | mean | std | worst |
+|---|---|---|---|
+| 120 × 120 lattice | 12.150 | 0.345 | 11.177 |
+| Sobol + Nelder-Mead | 11.793 | 1.084 | 7.343 |
+
+Random search scored identically under both (11.747 vs 11.746), so the
+difference was in where experiments landed, not in how they were graded. And
+the continuous search was not failing: it was finding *higher* EI than the
+lattice did. Maximising the acquisition function exactly, on a GP fitted to a
+handful of noisy wells, exploits the surrogate's artifacts. The lattice had
+been an accidental regulariser.
+
+The fix is to make the discretisation deliberate and physical rather than
+accidental. No lab can pipette to arbitrary precision, so every candidate is
+now snapped to a dose that could actually be prepared — 0.25 mM for glucose,
+1 nM for selenium, and so on. That recovers the lost ground (12.140, std 0.385)
+and scales to any number of nutrients, because it constrains the resolution of
+the search without enumerating it.
+
+## Finding 5: finding a good formulation and learning what matters are different problems
+
+A GP with one length scale per nutrient appears to hand you a free answer to
+"which nutrients matter": a short length scale means growth responds sharply to
+that nutrient. It is tempting, and from a screen the size you would actually
+run, it is close to worthless.
+
+Ranking the six nutrients by true influence gives selenium, glutamine, glucose,
+transferrin, FGF2, insulin. How often does the GP's ARD ranking recover that,
+over 20 independent screens?
+
+| wells in the screen | top nutrient correct | whole order correct |
+|---|---|---|
+| 30 | 40% | 23% |
+| 60 | 80% | 41% |
+| 120 | 80% | 46% |
+| 240 | 100% | 61% |
+
+At 30 wells it identifies the single most important nutrient 40% of the time —
+better than the 17% you would get by guessing, and nowhere near a result you
+would put in a paper. Several of the fitted length scales rail at the
+optimizer's bounds, which is the model saying "no information" in a way that
+looks like a number.
+
+**And 30 wells is already enough to optimize well.** The run above beats random
+search comfortably from that same screen. So the two questions need different
+amounts of data, and the optimizer makes its own question easier while making
+the other one harder: it concentrates its wells near the optimum, which is
+precisely the wrong design for estimating global sensitivity.
+
+If a collaborator wants to know which components matter, that is a screening
+experiment with its own design, not a by-product of optimization. The
+`relevance_ranking` helper reports how often independent screens agree on the
+top nutrient, so the ranking arrives with the number that says whether to
+believe it.
 
 ## Quick start
 
@@ -184,28 +301,47 @@ uv run pytest
 `generate_dataset` rewrites `data/experiments.csv`; the file is committed, so
 this is only needed after changing the simulator. `optimizer` runs the sequential
 loop once and prints each experiment it chooses. `batch` runs the same budget as
-plates of various sizes. `evaluation` runs every comparison in this README and
-takes a few minutes.
+plates of various sizes. `evaluation` runs every comparison in this README,
+including the six-nutrient one, and takes about ten minutes.
 
 ## How it works
 
-**1. The biology (`src/simulation.py`).** Each nutrient has a response curve
-returning a growth factor from 0 to 1 — zero at starvation, rising to 1 at an
-optimum, falling back to zero when the concentration turns toxic. The two curves
-are multiplied, so **both** nutrients are required: either one at zero means no
-growth, however good the other is. The product drives 72 hours of exponential
-growth from 1,000 cells.
+**1. The biology (`src/simulation.py`).** Six nutrients — glucose, glutamine,
+insulin, transferrin, selenium and FGF2. Each has a response curve returning a
+growth factor from 0 to 1: zero at starvation, one at that nutrient's optimum,
+falling back to zero when the concentration turns toxic. The product drives 72
+hours of exponential growth from 1,000 cells.
 
-The curves are deliberately asymmetric, and in opposite directions. Glucose
-tolerates excess far better than starvation (it falls to zero over 18.7 → 80 mM,
-a span three times wider than its rise). Glutamine is the reverse: it climbs
-steeply from zero, so slightly too little costs less than too much. Those
-asymmetries are what make the surface worth searching rather than guessable.
+The curves differ in shape, not just in scale, and that is what makes the
+surface worth searching rather than guessable. Glucose tolerates excess far
+better than starvation. Glutamine is the reverse, climbing steeply from zero.
+Selenite is sharply toxic just above its optimum, so selenium has much the
+narrowest window; insulin has a broad plateau and is hard to overdose.
 
-**2. The lab interface (`src/generate_dataset.py`).** `simulate_experiment`
-wraps the true formula in 5% Gaussian noise. Nothing downstream of this function
-is allowed to call `simulation_formula` directly — this is the only door to the
-biology, and it only ever answers with a noisy measurement.
+Two pairs do not act independently, so the surface does not separate into six
+one-nutrient problems:
+
+- **Transferrin × selenium.** Iron arrives on transferrin, and selenium is the
+  cofactor for the enzymes that handle the resulting oxidative load. The best
+  transferrin dose moves from 6.85 µg/mL when selenium is replete down to 3.62
+  when it is scarce — you cannot read either off the data without the other.
+- **Insulin × FGF2.** Partly redundant mitogenic pathways, blended between
+  "both required" and "either will do". This one changes the height of the
+  surface rather than where its peak sits.
+
+`simulation_formula` keeps its two-argument form, with the four later nutrients
+defaulting to their own optima, so the original glucose × glutamine surface is
+exactly a slice through this one and every result above still holds.
+
+**2. The panel and the lab interface (`src/panel.py`).** A `Panel` is what the
+lab can put in a well: the nutrients, their units, the range it can prepare,
+and the finest increment it can pipette. `TWO_NUTRIENT` is the original
+problem, `SIX_NUTRIENT` the full one, and everything downstream works from a
+panel rather than from hardcoded column names.
+
+`Panel.measure` wraps the true formula in 5% Gaussian noise and is the only
+door to the biology. Nothing in the model, the search or the evaluation calls
+`simulation_formula` directly.
 
 **3. The starting data (`data/experiments.csv`).** A 5 × 4 factorial grid:
 glucose at 2, 8, 16, 20, 35 mM crossed with glutamine at 0.5, 1.5, 4.5, 7.5 mM,
@@ -214,29 +350,40 @@ glutamine 4.5) at a fold change of 11.901. No grid point sits on the optimum.
 
 **4. The model (`src/model.py`).** A Gaussian process with a Matérn ν = 2.5
 kernel, one length scale per nutrient (ARD), plus a white-noise term for the
-assay noise. Inputs are standardized first, since glucose spans 2–35 mM and
-glutamine 0.5–7.5. On the 20 starting wells it fits:
+assay noise. Inputs are standardized first, since the nutrients are dosed in
+units that differ by three orders of magnitude. On the 20 two-nutrient wells it
+fits:
 
 ```
 1.32² * Matern(length_scale=[1.89, 1.03], nu=2.5) + WhiteKernel(noise_level=0.00593)
 ```
 
-The two length scales differ by about 2×. They are in standardized units, so
-what this says is that *relative to the range each nutrient was varied over*,
-growth changes roughly twice as fast with glutamine as with glucose — which the
-GP inferred from the 20 wells alone.
+The ARD length scales are often read as a free answer to "which nutrients
+matter": a short length scale means growth responds fast to that nutrient,
+relative to the range it was varied over. Finding 5 is about how much data that
+reading actually needs before it is worth anything.
 
 **5. The acquisition function (`src/acquisition.py`).** Expected Improvement
 over the GP's posterior, with the ξ margin described above.
 
-**6. The loop (`src/optimizer.py`).** Fit the GP → predict mean and standard
-deviation over a 120 × 120 grid → score every candidate with EI → run the
-best one → record it → refit. The grid spans `SEARCH_BOUNDS`, the
-concentrations the assay can prepare, taken from the experimental design and
-fixed before the first well — see finding 2 for what happens when it is read off
-the data instead. After the budget is spent, `recommend` returns
-where the GP predicts the peak, **not** the best well observed. With 5% noise
-the luckiest well is usually a noisy overshoot rather than the true best point.
+**6. The acquisition search (`src/search.py`).** Finding the best point in the
+box without enumerating it. A Sobol cloud locates the promising basins, then
+Nelder-Mead polishes the best few. Cost grows with the number of starts rather
+than with the volume of the box, so the same code runs in two nutrients and in
+six — see finding 4 for why enumeration had to go.
+
+Every candidate is snapped to a dose the lab could actually prepare
+(`Panel.preparable`). That is a physical constraint rather than a numerical
+one, but it matters numerically too: finding 4 covers what happened when the
+search was free to propose infinitely fine distinctions.
+
+**7. The loop (`src/optimizer.py`).** Fit the GP → maximise EI over the panel's
+box → run that well → record it → refit. The box is the concentrations the
+assay can prepare, fixed before the first well; see finding 2 for what happens
+when it is read off the data instead. After the budget is spent, `recommend`
+returns where the GP predicts the peak, **not** the best well observed. With 5%
+noise the luckiest well is usually a noisy overshoot rather than the true best
+point.
 
 ## How the evaluation stays honest
 
@@ -271,17 +418,17 @@ underdetermined:
 
 | method | mean | std | worst |
 |---|---|---|---|
-| bayesian | 12.105 | 0.365 | 11.186 |
-| random | 11.812 | 0.778 | 10.046 |
-| no new experiments | 7.185 | 3.669 | 1.639 |
+| bayesian | 12.232 | 0.164 | 11.737 |
+| random | 11.815 | 0.767 | 10.077 |
+| no new experiments | 7.200 | 3.606 | 1.639 |
 
 **From all 20 starting wells:**
 
 | method | mean | std | worst |
 |---|---|---|---|
-| no new experiments | 12.298 | 0.000 | 12.298 |
-| bayesian | 12.288 | 0.157 | 11.798 |
-| random | 12.279 | 0.194 | 11.627 |
+| no new experiments | 12.299 | 0.000 | 12.299 |
+| random | 12.283 | 0.190 | 11.645 |
+| bayesian | 12.246 | 0.205 | 11.794 |
 
 A three-way tie, and that is the correct result. The full 5 × 4 grid already
 pins the optimum well enough that 10 more experiments cannot improve on it. The
@@ -295,8 +442,10 @@ data/experiments.csv          starting dataset (generated, committed)
 notebooks/exploration.ipynb   response curves and a fold-change heatmap
 src/simulation.py             ground-truth response surface
 src/generate_dataset.py       noisy lab interface + starting grid
+src/panel.py                  what the lab can dose: nutrients, ranges, steps
 src/model.py                  Gaussian process fit
 src/acquisition.py            Expected Improvement
+src/search.py                 maximising it without enumerating the space
 src/optimizer.py              the experiment-picking loop
 src/batch.py                  choosing a whole plate at once
 src/evaluation.py             EI vs random vs do-nothing, and plate layouts
@@ -305,6 +454,7 @@ figures/search_paths.png      where each method spent its experiments
 tests/test_simulation.py      the surface and the lab interface
 tests/test_optimizer.py       the search space, incl. the finding-2 regression
 tests/test_batch.py           plate selection and the clustering it prevents
+tests/test_panel.py           panels, preparable doses, space-filling designs
 ```
 
 `src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
@@ -319,10 +469,17 @@ exponential in the growth factor), the noise (reproducible under a seed,
 unbiased, the requested size) and the generated CSV.
 
 `tests/test_optimizer.py` guards the search space, including the case behind
-finding 2: seed 8 draws five wells that all sit above the optimum in glutamine,
-and the run has to reach it anyway. Restoring the data-derived box fails 18 of
-these tests — a regression test is only worth having if you have watched it
-fail on the bug it describes.
+finding 2: seed 8 draws five wells that all sit above the optimum in glutamine.
+That test asserts the *geometry* — build the box from the sample and the answer
+is outside it before a single experiment is chosen — rather than how much the
+mistake costs. The cost turned out to depend on the rest of the pipeline and
+has already changed once; the geometry has not.
+
+`tests/test_panel.py` covers the piece everything else trusts. A panel is the
+only place that knows the nutrients, so a column in the wrong order would feed
+glucose values into the glutamine argument and still produce plausible numbers.
+It also checks that doses snap to the lattice the lab can prepare and that a
+Latin hypercube stratifies every nutrient.
 
 `tests/test_batch.py` pins the property a plate has to have: ten distinct wells,
 spread out rather than stacked on one maximum, and the believer's invented
@@ -345,3 +502,9 @@ the optimizer is searching for.
 - Seed the first plate by space-filling rather than by EI. Nothing can be
   believed about a surface fitted to five wells, which is exactly when one-round
   batching fails worst.
+- Push past six nutrients. Nothing in the pipeline assumes a dimension now, and
+  real media have tens of components; the open question is where the GP itself
+  gives out and something sparser is needed.
+- Give the ξ margin the same treatment as the search box. It is still the one
+  hand-set number in a project whose argument is "measure, don't assume", and
+  the GP's own noise estimate is sitting right there.

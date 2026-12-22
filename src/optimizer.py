@@ -9,7 +9,7 @@ import pandas as pd
 
 from src.acquisition import expected_improvement
 from src.model import DATA, fit_gp
-from src.panel import INITIAL_CELLS, TWO_NUTRIENT
+from src.panel import TWO_NUTRIENT
 from src.search import maximise
 
 # Kept for the two-nutrient figure, which draws a contour map and so genuinely
