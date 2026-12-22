@@ -41,7 +41,10 @@ def select_batch(df, panel=TWO_NUTRIENT, size=10, strategy="believer", seed=0):
     """
     if strategy == "naive":
         score = acquisition(df, panel)
-        X = panel.sobol(CANDIDATES, seed=seed)
+        # The same candidate set `maximise` scores, snapped to doses the lab
+        # can prepare. Both strategies have to draw from the same pool, or the
+        # comparison measures the pool instead of the strategy.
+        X = panel.preparable(panel.sobol(CANDIDATES, seed=seed))
         return X[np.argsort(score(X))[::-1][:size]]
 
     if strategy != "believer":
@@ -50,6 +53,9 @@ def select_batch(df, panel=TWO_NUTRIENT, size=10, strategy="believer", seed=0):
     work = df.copy()
     picks = []
     for k in range(size):
+        # seed + k, where the caller has already offset `seed` by the number of
+        # wells chosen in earlier rounds, so every pick in a run gets its own
+        # candidate cloud and batch_size=1 lines up with the sequential loop.
         x, _ = maximise(acquisition(work, panel), panel, seed=seed + k,
                         exclude=np.array(picks) if picks else None,
                         exclude_radius=MIN_SEPARATION)
@@ -69,14 +75,18 @@ def run_batch_optimization(df, batch_size=10, n_rounds=1, seed=0,
                            panel=TWO_NUTRIENT, strategy="believer", verbose=False):
     """Spend batch_size * n_rounds experiments, laid out batch_size at a time.
 
-    batch_size=1 reproduces the sequential loop; n_rounds=1 is a single plate
-    chosen up front with no feedback at all.
+    batch_size=1 reproduces the sequential loop exactly -- same wells, same
+    recommendation -- which `test_one_well_at_a_time_is_the_sequential_loop`
+    pins down. n_rounds=1 is a single plate chosen up front with no feedback.
     """
     rng = np.random.default_rng(seed)
     df = df.copy()
 
     for r in range(n_rounds):
-        plate = select_batch(df, panel, batch_size, strategy, seed=seed + 100 * r)
+        # Offset by wells already chosen, so pick k of round r draws cloud
+        # seed + batch_size * r + k: the index of that well in the whole run.
+        plate = select_batch(df, panel, batch_size, strategy,
+                             seed=seed + batch_size * r)
         # The whole plate goes in the incubator together: no refit in between.
         folds = [panel.record(df, x, rng) for x in plate]
         if verbose:

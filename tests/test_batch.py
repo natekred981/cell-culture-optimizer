@@ -11,6 +11,7 @@ import pytest
 
 from src.batch import run_batch_optimization, select_batch
 from src.evaluation import spread, starting_data
+from src.optimizer import run_optimization
 from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
 
 
@@ -30,8 +31,15 @@ def test_every_well_sits_inside_the_assay_range(panel):
     assert (plate <= panel.bounds[:, 1]).all()
 
 
-def test_every_well_is_a_dose_the_lab_can_prepare(start):
-    plate = select_batch(start, TWO_NUTRIENT, 6)
+@pytest.mark.parametrize("strategy", ["believer", "naive"])
+def test_every_well_is_a_dose_the_lab_can_prepare(start, strategy):
+    """Both strategies, not just the default.
+
+    The naive branch used to return raw Sobol points while the believer went
+    through `maximise`, which snaps. That made every believer-vs-naive number
+    in the README a comparison between two different candidate pools.
+    """
+    plate = select_batch(start, TWO_NUTRIENT, 6, strategy=strategy)
     assert plate == pytest.approx(TWO_NUTRIENT.preparable(plate))
 
 
@@ -52,6 +60,28 @@ def test_the_believer_spreads_a_plate_wider_than_the_naive_top_k(start):
     believer = select_batch(start, TWO_NUTRIENT, 10, strategy="believer")
     naive = select_batch(start, TWO_NUTRIENT, 10, strategy="naive")
     assert spread(believer, TWO_NUTRIENT) > 1.5 * spread(naive, TWO_NUTRIENT)
+
+
+@pytest.mark.parametrize("panel,n_start,n_exp", [(TWO_NUTRIENT, 5, 6),
+                                                 (SIX_NUTRIENT, 30, 4)])
+def test_one_well_at_a_time_is_the_sequential_loop(panel, n_start, n_exp):
+    """batch_size=1 has to BE the sequential loop, not merely resemble it.
+
+    It is the baseline every other layout in the batching comparison is read
+    against, so if it drifts, the whole table measures the drift as well as
+    the batching. The two paths once seeded the acquisition search differently
+    (seed + 100 * round against seed + iteration); they agreed in two
+    nutrients and diverged in six, where one seed scored 6.26 against 11.31.
+    """
+    start = starting_data(n_start, seed=1, panel=panel)
+    seq_df, seq_x = run_optimization(start, n_iterations=n_exp, seed=1,
+                                     panel=panel, verbose=False)
+    bat_df, bat_x = run_batch_optimization(start, batch_size=1, n_rounds=n_exp,
+                                           seed=1, panel=panel)
+
+    assert seq_df[list(panel.columns)].values == pytest.approx(
+        bat_df[list(panel.columns)].values), "chose different wells"
+    assert seq_x == pytest.approx(bat_x), "different recommendation"
 
 
 def test_an_unknown_strategy_is_refused(start):

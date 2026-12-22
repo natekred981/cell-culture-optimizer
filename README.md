@@ -141,53 +141,92 @@ reacts before committing the rest:
 
 | layout | mean | std | worst | plate spread | lab days |
 |---|---|---|---|---|---|
-| 10 rounds of 1 | 12.241 | 0.143 | 11.828 | 0.369 | 30 |
-| 5 rounds of 2 | 12.079 | 0.462 | 9.989 | 0.378 | 15 |
-| 2 rounds of 5 | 11.808 | 0.829 | 8.765 | 0.422 | 6 |
-| 2 rounds of 5, naive | 11.680 | 0.795 | 10.063 | **0.251** | 6 |
+| 10 rounds of 1 | 12.140 | 0.385 | 10.350 | 0.386 | 30 |
+| 5 rounds of 2 | 12.042 | 0.433 | 10.301 | 0.384 | 15 |
+| 2 rounds of 5 | 11.841 | 0.646 | 10.350 | 0.421 | 6 |
+| 1 round of 10, naive | 11.598 | 1.160 | 6.916 | **0.220** | 3 |
 | 1 round of 10 | 11.368 | 1.726 | 4.079 | 0.434 | 3 |
-| 1 round of 10, naive | 11.354 | 2.082 | 1.753 | **0.254** | 3 |
+| 2 rounds of 5, naive | 11.251 | 2.422 | 1.591 | **0.249** | 6 |
 
 Spread is the mean distance between the wells on a plate, as a fraction of the
 box, so it means the same thing whichever nutrients are involved.
 
-**Feedback is the scarce resource, not wells.** The experiments are held fixed
-and performance still falls monotonically as rounds are removed — 12.241 to
-11.368 — while the standard deviation grows twelvefold. What the sequential
-loop was buying was never the ten measurements; it was the nine chances to
-change its mind.
+The first row is not merely similar to the sequential loop, it *is* the
+sequential loop — `batch_size=1` runs the same code path and chooses the same
+wells, which `test_one_well_at_a_time_is_the_sequential_loop` pins down. Run
+both at the same seed count and they agree to three decimals. This table uses
+30 seeds and finding 1 uses 15, which is the whole of the difference between
+12.140 here and 12.232 there.
 
-**But most of that is recoverable cheaply.** Two wells per round keeps 98.7% of
-sequential performance for half the calendar time; five per round keeps 96.5%
+**Feedback is the scarce resource, not wells.** Across the believer layouts the
+experiments are held fixed and performance still falls monotonically as rounds
+are removed — 12.140 to 11.368 — while the standard deviation grows 4.5×. What
+the sequential loop was buying was never the ten measurements; it was the nine
+chances to change its mind.
+
+**But most of that is recoverable cheaply.** Two wells per round keeps 99.2% of
+sequential performance for half the calendar time; five per round keeps 97.5%
 for a fifth of it. For a real lab that trade is worth making, and it is the kind
 of question this harness exists to answer.
 
+The naive rows do not follow that ordering — two rounds score below one — but
+their standard deviations are 1.2 and 2.4 against gaps of a few tenths, so no
+ordering among them is resolved at 30 seeds. The monotone claim is about the
+believer layouts, and only those.
+
 **The kriging believer does what it was built to do, and it doesn't show up in
-the score.** It spreads a plate about 1.7× wider than naive top-k at both plate
-sizes — 0.42 against 0.25 — which is a large and perfectly reproducible
-difference in the plates themselves. It does not become a difference in
-outcome. The believer leads by 0.128 at five wells per plate and by 0.014 at
-ten, both comfortably inside the standard error (about 0.15 and 0.32 at 30
-seeds), and the worst cases disagree about which strategy is safer: the
-believer's tail is much better at one round (4.079 against 1.753) and worse at
-two (8.765 against 10.063).
+the score.** It spreads a plate about 1.9× wider than naive top-k — 0.42 against
+0.22 — which is a large and perfectly reproducible difference in the plates
+themselves. It does not become a difference in outcome. Naive leads by 0.230 at
+ten wells per plate; the believer leads by 0.590 at five. Both sit inside the
+standard error of their difference (0.38 and 0.46), and they point opposite
+ways, which is what a non-result looks like.
 
 So the clustering argument is sound, visible in the plates, and unsupported as
-a claim about results at this budget. It is tempting to quote the one-round
-worst case and call it a win for the believer — one run out of thirty, in the
-layout with the widest spread of outcomes. That is the number I would have
-reported if I had gone looking for a result instead of a measurement.
+a claim about results at this budget. It is tempting to pick whichever row
+favours the method you built and quote that one. The two rows disagree, and at
+this many seeds neither is distinguishable from no effect at all.
 
 What would settle it is a problem where crowding actually costs something. Six
 nutrients turned out to settle it in the opposite direction — see finding 4.
 
-**One round is where it gets dangerous either way.** Both single-plate worst
-cases are the worst numbers in this project. The mechanism is visible in the
+**Committing wells without feedback is where it gets dangerous.** The three
+worst numbers in this project are all in the table above. The mechanism is visible in the
 runs that produce them: five starting wells land in a low-growth corner, the GP
 fitted to them puts the peak in that corner, and with no feedback the whole
 plate is committed there. Nothing comes back to correct it until the budget is
 gone. Batching doesn't just cost accuracy on average; it removes the mechanism
 that recovers from a bad start.
+
+### Two bugs were holding this table up
+
+Every number above moved when `src/batch.py` was fixed, and both faults were
+the same kind: code that claimed an equivalence it did not have.
+
+`run_batch_optimization`'s docstring said `batch_size=1` reproduced the
+sequential loop. It did not — the two paths seeded the acquisition search
+differently (`seed + 100 * round` against `seed + iteration`), so the baseline
+every other row is read against was not the sequential optimizer but a near
+relative of it. In two nutrients the two agreed in aggregate, which is exactly
+why it survived so long; in six they diverged, one seed scoring 6.26 against
+11.31 on identical starting data.
+
+The naive strategy returned raw Sobol points while the believer went through
+`maximise`, which snaps to preparable doses. So every believer-versus-naive
+number was a comparison between two different candidate pools, and the
+constraint finding 4 argues is load-bearing was being applied to one arm only.
+
+Both are now pinned by tests that were watched failing first. What changed:
+the believer layouts shifted by a few hundredths, the naive rows moved much
+more, and finding 4's six-nutrient result survived at slightly higher
+confidence (12 of 16 seeds rather than 11). What did not change: anything
+outside `batch.py`. Findings 1, 2 and 5, and finding 4's comparison against
+random search, re-ran identical to the digit, which is the check that says the
+fix went where it was supposed to.
+
+The conclusions here held. The reason to write this down anyway is that the
+table looked completely reasonable for as long as it was wrong, and the thing
+that caught it was a number from a *different* experiment that didn't line up.
 
 ## Finding 4: the advantage over random search is a function of dimension
 
@@ -221,7 +260,7 @@ enough to get most of the way, which is what a real screen is for.
 
 ### The believer's spreading is a two-nutrient luxury
 
-Finding 3 left the kriging believer unproven: it spread plates 1.7× wider than
+Finding 3 left the kriging believer unproven: it spread plates 1.9× wider than
 naive top-k and that never became a better score. Six nutrients was supposed to
 be where the clustering it prevents finally costs something.
 
@@ -230,11 +269,13 @@ starting data:
 
 | strategy | mean | std | worst | plate spread |
 |---|---|---|---|---|
-| naive top-k | **7.419** | 2.574 | 2.173 | 0.295 |
+| naive top-k | **7.260** | 2.228 | 2.648 | 0.295 |
 | kriging believer | 4.524 | 2.722 | 1.058 | 0.554 |
 
-Naive wins 11 of 16 seeds and the paired difference is −2.90 ± 1.07. The
-believer is not merely unproven in six dimensions; it is clearly worse.
+Naive wins 12 of 16 seeds and the paired difference is −2.74 ± 0.97. The
+believer is not merely unproven in six dimensions; it is clearly worse. This is
+the one believer-versus-naive comparison in the project that is not a
+non-result, and unlike finding 3's it is several standard errors wide.
 
 The reason is that spreading out is only free when the space is worth covering,
 and in six nutrients it is not. Nutrient effects multiply, so a well with any
