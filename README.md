@@ -1,120 +1,218 @@
 # Cell Culture Optimizer
 
-Find the glucose concentration that makes chicken skeletal muscle cells
-(myoblasts) grow best, using as few experiments as possible.
+Find the glucose and glutamine concentrations that make chicken skeletal muscle
+cells (myoblasts) grow best, using as few experiments as possible.
 
-Wet-lab experiments are slow and expensive, so this project uses a **simulator**
-in place of the lab. You give it a glucose concentration and it returns a
-realistic, noisy cell count after 72 hours. The goal is to build an optimizer
-that starts from a small set of experiments and picks the next ones to run
-until it finds the best concentration.
+Wet-lab experiments are slow and expensive, so a **simulator** stands in for the
+lab: give it a glucose and a glutamine concentration and it returns a noisy cell
+count after 72 hours. Starting from 20 wells, a Gaussian process models the
+response surface and Expected Improvement picks the next 10 wells to run.
 
-> **Status:** the simulator, the starting dataset and an exploration notebook
-> are working. The optimizer modules (`model.py`, `acquisition.py`,
-> `optimizer.py`, `experiment.py`, `evaluation.py`), the backend, the frontend
-> and the Dockerfile are empty placeholders for now.
+The interesting part isn't the model — a GP with Expected Improvement is
+textbook. It's what the evaluation harness found when the optimizer was
+measured against a control instead of being assumed to work.
+
+## The finding: a badly set exploration margin makes EI no better than random
+
+Expected Improvement has a parameter, ξ, that sets how much a candidate must be
+expected to beat the best result so far before it counts as an improvement. It
+started at 0.01. A single well in this assay carries about 5% noise, which at a
+fold change of 12 is **±0.6** — sixty times larger.
+
+So EI spent its budget chasing differences the assay cannot measure. It kept
+re-testing a neighbourhood it had already resolved, left the rest of the surface
+unmapped, and then recommended a point on the edge of the search box.
+
+Both rows below are the same optimizer over 15 seeds, starting from 5 wells,
+with a 10-experiment budget. Only ξ differs:
+
+| | mean fold change | std | worst run | recommended the grid edge | median miss |
+|---|---|---|---|---|---|
+| ξ = 0.01 | 11.499 | 0.899 | 9.771 | 4 of 15 | 6.28 mM |
+| **ξ = 1.5** | **12.002** | **0.661** | 9.771 | **1 of 15** | **2.41 mM** |
+| random search | 11.432 | 1.817 | 5.268 | 0 of 15 | — |
+| no new experiments | 6.443 | 3.777 | 1.492 | — | — |
+
+At ξ = 0.01 the optimizer is a coin flip against picking points at random
+(11.499 vs 11.432, against a spread of ~0.9). Raising ξ above the noise floor is
+what makes it an optimizer.
+
+Two things worth noticing:
+
+**The win is in the variance, not the mean.** At ξ = 1.5 the mean improves by
+0.57 over random search, but the standard deviation falls from 1.82 to 0.66 and
+the worst run from 5.27 to 9.77. Random search occasionally stumbles onto
+something excellent and occasionally recommends a formulation at 43% of the best
+achievable. A lab runs the recommendation once — it doesn't get to average over
+fifteen parallel universes — so reliability matters more than the average.
+
+**Five seeds were not enough to see any of this.** An earlier run at 5 seeds put
+Bayesian optimization *below* random search and showed no variance gap at all.
+Five samples cannot estimate a standard deviation, and the standard deviation
+turned out to be the whole story.
+
+Known limitation: 1 run in 15 still recommends the edge of the search box
+(glucose 35 mM, glutamine 4.5 mM), which is where the worst case comes from.
+Raising ξ reduced the edge-chasing without eliminating it.
 
 ## Quick start
 
-Requires Python 3.12. Commands run from the project root.
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install pandas matplotlib ipykernel pytest
-
-python3 -m src.generate_dataset   # writes data/experiments.csv
-pytest                            # runs the tests
+uv sync
 ```
 
-Then open `notebooks/exploration.ipynb` and select the `.venv` kernel.
-
-## The glucose growth model
-
-`src/simulation.py` models growth with a custom glucose response curve,
-`glucose_effect`. It gives a growth factor from 0 to 1 and is made of two
-parabolas that meet at the peak:
-
-| Glucose | Growth factor |
-|---|---|
-| 0 mM | 0: no energy, no growth |
-| **18.73289 mM** | **1: best growth (the peak)** |
-| 80 mM and above | 0 |
-
-- **Below the peak** the curve rises over 0 → 18.73 mM.
-- **Above the peak** it falls over 18.73 → 80 mM, a span more than three times
-  wider, so growth drops off slowly. For example, 10 mM below the peak gives
-  0.71, while 10 mM above it gives 0.97.
-- **At the peak** both parabolas are flat, so the curve has no kink.
-
-```
-growth factor = 1 - ((glucose - 18.73289) / width)²
-width = 18.73289           below the peak
-width = 80 - 18.73289      above the peak
+```bash
+uv run python -m src.generate_dataset
 ```
 
-The growth factor then drives a simulated 72-hour culture:
-
-1. **Growth rate.** The peak growth rate (0.035 per hour, about a 20-hour
-   doubling time) is scaled by the growth factor.
-2. **Logistic growth.** Cells grow from 50,000 toward a confluence cap of
-   1.2 million per well.
-3. **Die-off.** Cells away from the peak die off, more the further they are. At
-   0 mM or 80 mM, fewer cells are left than were seeded.
-4. **Noise.** About 8% biological and pipetting variation is added, plus
-   cell-counting error.
-
-The peak, the zero point and every other constant are fields on
-`GrowthParams`, so you can try a different curve without editing the code:
-
-```python
-import random
-from src.simulation import GrowthParams, simulate_growth, objective
-
-simulate_growth(18.7, rng=random.Random(0))
-# {'initial_cells': 50000, 'final_cells': ..., 'fold_change': ..., 'growth_rate': ...}
-
-objective(18.7)                                       # just the final cell count
-simulate_growth(18.7, params=GrowthParams(glucose_peak_mM=25.0))
+```bash
+uv run python -m src.optimizer
 ```
 
-## The starting dataset
+```bash
+uv run python -m src.evaluation
+```
 
-`data/experiments.csv` holds **20 experiments**, one well each, all at
-different glucose concentrations:
+```bash
+uv run pytest
+```
 
-- **Spread across the full range.** The 0–80 mM range is split into 20 bands
-  of 4 mM each, with one experiment at a random spot in each band.
-- **None at the peak.** No experiment is within 1.5 mM of the peak, so an
-  optimizer still has to find it.
-- **Same file every run.** Fixed seeds pick the concentrations
-  (`DESIGN_SEED`) and the noise (`NOISE_SEED`).
+`generate_dataset` rewrites `data/experiments.csv`; the file is committed, so
+this is only needed after changing the simulator. `optimizer` runs the loop once
+and prints each experiment it chooses. `evaluation` runs the full comparison and
+takes a few minutes.
 
-| Column | Meaning |
-|---|---|
-| `well_id` | Experiment ID (`W001`–`W020`) |
-| `glucose_mM` | Glucose concentration, mM (0.1 mM precision) |
-| `initial_cells` | Cells seeded at the start (always 50,000) |
-| `final_cells` | Cells counted after 72 h, including simulated noise |
-| `fold_change` | `final_cells / initial_cells`; above 1 means the cells grew, below 1 means they died off |
+## How it works
 
-Because of noise and the flat top of the curve, the best single experiment
-isn't necessarily the one closest to the peak. In the current file, 25.2 mM
-beats 20.5 mM.
+**1. The biology (`src/simulation.py`).** Each nutrient has a response curve
+returning a growth factor from 0 to 1 — zero at starvation, rising to 1 at an
+optimum, falling back to zero when the concentration turns toxic. The two curves
+are multiplied, so **both** nutrients are required: either one at zero means no
+growth, however good the other is. The product drives 72 hours of exponential
+growth from 1,000 cells.
+
+The curves are deliberately asymmetric, and in opposite directions. Glucose
+tolerates excess far better than starvation (it falls to zero over 18.7 → 80 mM,
+a span three times wider than its rise). Glutamine is the reverse: it climbs
+steeply from zero, so slightly too little costs less than too much. Those
+asymmetries are what make the surface worth searching rather than guessable.
+
+**2. The lab interface (`src/generate_dataset.py`).** `simulate_experiment`
+wraps the true formula in 5% Gaussian noise. Nothing downstream of this function
+is allowed to call `simulation_formula` directly — this is the only door to the
+biology, and it only ever answers with a noisy measurement.
+
+**3. The starting data (`data/experiments.csv`).** A 5 × 4 factorial grid:
+glucose at 2, 8, 16, 20, 35 mM crossed with glutamine at 0.5, 1.5, 4.5, 7.5 mM,
+one well each, 1,000 cells seeded. The best single well is W015 (glucose 20,
+glutamine 4.5) at a fold change of 11.901. No grid point sits on the optimum.
+
+**4. The model (`src/model.py`).** A Gaussian process with a Matérn ν = 2.5
+kernel, one length scale per nutrient (ARD), plus a white-noise term for the
+assay noise. Inputs are standardized first, since glucose spans 2–35 mM and
+glutamine 0.5–7.5. On the 20 starting wells it fits:
+
+```
+1.32² * Matern(length_scale=[1.89, 1.03], nu=2.5) + WhiteKernel(noise_level=0.00593)
+```
+
+The two length scales differ by about 2×. They are in standardized units, so
+what this says is that *relative to the range each nutrient was varied over*,
+growth changes roughly twice as fast with glutamine as with glucose — which the
+GP inferred from the 20 wells alone.
+
+**5. The acquisition function (`src/acquisition.py`).** Expected Improvement
+over the GP's posterior, with the ξ margin described above.
+
+**6. The loop (`src/optimizer.py`).** Fit the GP → predict mean and standard
+deviation over a 120 × 120 grid → score every candidate with EI → run the
+best one → record it → refit. After the budget is spent, `recommend` returns
+where the GP predicts the peak, **not** the best well observed. With 5% noise
+the luckiest well is usually a noisy overshoot rather than the true best point.
+
+## How the evaluation stays honest
+
+`src/evaluation.py` never imports `simulation_formula` and never hardcodes the
+true optimum. It grades a recommendation the way a lab would: run 30 replicate
+wells at the recommended concentrations and average them. Averaging shrinks the
+5% noise by √30, to about 1% — precise enough to rank two methods without anyone
+reading the answer key.
+
+Every method is held to the same standard:
+
+- identical starting wells, drawn with the same seed
+- the same 10-experiment budget
+- the same `recommend` call at the end
+
+so the only difference between the arms is how each one chooses its next point.
+Two controls run alongside: **random search**, which spends the same budget on
+uniformly random points, and **no new experiments**, which recommends from the
+starting wells alone and shows what the budget actually bought.
+
+The exact optimum is not quoted anywhere in this README or in the code that
+searches for it. It is visible as the `peak=` defaults in `simulation.py` if you
+want to check the optimizer's work; accuracy is reported here as distance from
+it instead.
+
+## Results in full
+
+Fifteen seeds, 10 experiments per run, graded on 30 confirmation wells.
+
+**From 5 starting wells** — a quarter of the grid, so the surface is genuinely
+underdetermined:
+
+| method | mean | std | worst |
+|---|---|---|---|
+| bayesian | 12.002 | 0.661 | 9.771 |
+| random | 11.432 | 1.817 | 5.268 |
+| no new experiments | 6.443 | 3.777 | 1.492 |
+
+**From all 20 starting wells:**
+
+| method | mean | std | worst |
+|---|---|---|---|
+| no new experiments | 12.298 | 0.000 | 12.298 |
+| bayesian | 12.288 | 0.157 | 11.798 |
+| random | 12.279 | 0.194 | 11.627 |
+
+A three-way tie, and that is the correct result. The full 5 × 4 grid already
+pins the optimum well enough that 10 more experiments cannot improve on it. The
+honest reading is that Bayesian optimization pays off when data is scarce, which
+is exactly when anyone would reach for it.
 
 ## Project layout
 
 ```
-data/experiments.csv        starting dataset (generated)
-notebooks/exploration.ipynb the glucose curve and the 20 experiments
-src/simulation.py           glucose growth model and simulator
-src/generate_dataset.py     builds the 20-experiment starting design
-src/model.py                (planned) model of growth from experiments so far
-src/acquisition.py          (planned) scores which experiment to run next
-src/optimizer.py            (planned) the experiment-picking loop
-src/experiment.py           (planned)
-src/evaluation.py           (planned) measures how well the optimizer did
-tests/test_simulation.py    tests for the curve, the simulator and the dataset
-backend/, frontend/         (planned) app
-Dockerfile                  (planned)
+data/experiments.csv          starting dataset (generated, committed)
+notebooks/exploration.ipynb   response curves and a fold-change heatmap
+src/simulation.py             ground-truth response surface
+src/generate_dataset.py       noisy lab interface + starting grid
+src/model.py                  Gaussian process fit
+src/acquisition.py            Expected Improvement
+src/optimizer.py              the experiment-picking loop
+src/evaluation.py             EI vs random vs do-nothing
+tests/test_simulation.py      14 tests over the surface and the lab interface
 ```
+
+`src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
+`requirements.txt` are empty placeholders from the initial scaffold and are not
+used. Dependencies live in `pyproject.toml`.
+
+## Tests
+
+`uv run pytest` covers the response curves (viable range, monotone rise and
+fall, the two asymmetries), the growth model (both nutrients required, growth
+exponential in the growth factor), the noise (reproducible under a seed,
+unbiased, the requested size) and the generated CSV. The peak locations are
+found by scanning the curves rather than hardcoded, so the tests survive a
+retuned surface and don't restate the answer the optimizer is searching for.
+
+## Next
+
+- Chase the remaining edge-of-grid recommendation, the source of the worst case.
+- Plot where each method placed its 10 experiments — the clustering under a low
+  ξ is much easier to see than to describe.
+- Compare acquisition functions (Upper Confidence Bound, Probability of
+  Improvement) on the same harness.
