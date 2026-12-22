@@ -57,7 +57,7 @@ Conventions that follow from this:
 
 ```bash
 uv sync                              # environment
-uv run pytest -q -W ignore           # 89 tests, ~30s
+uv run pytest -q -W ignore           # 92 tests, ~35s
 uv run python -m src.generate_dataset  # regenerates data/experiments.csv byte-for-byte
 uv run python -m src.optimizer       # one sequential run, prints each pick
 uv run python -m src.batch           # the same budget as plates
