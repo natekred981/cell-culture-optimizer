@@ -1,9 +1,15 @@
 import numpy as np
 from scipy.stats import norm
 
-def expected_improvement(mu, sigma, f_best, xi=0.01):
+def expected_improvement(mu, sigma, f_best, xi=1.5):
     """How much a new experiment is expected to beat f_best.
-    mu, sigma: GP mean and std (arrays). xi: small bonus that encourages exploration."""
+
+    mu, sigma: GP mean and std (arrays).
+    xi: margin a candidate must clear before it counts as an improvement.
+        Set it above the experimental noise (~0.6 fold change at 5% CV here),
+        or EI chases differences the assay cannot measure: it re-tests the same
+        spot, leaves the surface unmapped, and recommends the grid edge.
+    """
     mu = np.asarray(mu, dtype=float)
     sigma = np.asarray(sigma, dtype=float)
     improvement = mu - f_best - xi

@@ -24,7 +24,7 @@ def recommend(df, grid):
     return g, q
 
 
-def run_optimization(df, n_iterations=10, seed=0):
+def run_optimization(df, n_iterations=10, seed=0, verbose=True):
     rng = np.random.default_rng(seed)
     df = df.copy()
     grid = build_grid(df)
@@ -34,11 +34,9 @@ def run_optimization(df, n_iterations=10, seed=0):
         gp, scaler = fit_gp(df)
         # 2. predict mean and uncertainty at every candidate
         mu, sigma = gp.predict(scaler.transform(grid), return_std=True)
-        # 3. score each candidate against the GP's best prediction at tested points
-        #    (smoother than the raw best measurement, which may be a lucky well)
-        X_tested = df[["glucose_mM", "glutamine_mM"]].values
-        f_best = gp.predict(scaler.transform(X_tested)).max()
-        ei = expected_improvement(mu, sigma, f_best)
+        # 3. score each candidate against the best result measured so far
+        #    (the GP-smoothed best was tried and made EI greedier, not steadier)
+        ei = expected_improvement(mu, sigma, df.fold_change.max())
         # 4. pick the most promising candidate
         g, q = grid[ei.argmax()]
         # 5. run the (simulated) experiment
@@ -53,8 +51,9 @@ def run_optimization(df, n_iterations=10, seed=0):
             "fold_change": final / INITIAL_CELLS,
         }
         # 7. report
-        print(f"iter {i + 1:2d}: glucose={g:6.2f} mM, glutamine={q:5.2f} mM -> "
-              f"fold change {final / INITIAL_CELLS:.3f} (best so far {df.fold_change.max():.3f})")
+        if verbose:
+            print(f"iter {i + 1:2d}: glucose={g:6.2f} mM, glutamine={q:5.2f} mM -> "
+                  f"fold change {final / INITIAL_CELLS:.3f} (best so far {df.fold_change.max():.3f})")
 
     g, q = recommend(df, grid)
     print(f"recommendation: glucose={g:6.2f} mM, glutamine={q:5.2f} mM")
