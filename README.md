@@ -239,7 +239,8 @@ src/optimizer.py              the experiment-picking loop
 src/evaluation.py             EI vs random vs do-nothing
 src/plot_search.py            draws figures/search_paths.png
 figures/search_paths.png      where each method spent its experiments
-tests/test_simulation.py      14 tests over the surface and the lab interface
+tests/test_simulation.py      the surface and the lab interface
+tests/test_optimizer.py       the search space, incl. the finding-2 regression
 ```
 
 `src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
@@ -251,9 +252,17 @@ used. Dependencies live in `pyproject.toml`.
 `uv run pytest` covers the response curves (viable range, monotone rise and
 fall, the two asymmetries), the growth model (both nutrients required, growth
 exponential in the growth factor), the noise (reproducible under a seed,
-unbiased, the requested size) and the generated CSV. The peak locations are
-found by scanning the curves rather than hardcoded, so the tests survive a
-retuned surface and don't restate the answer the optimizer is searching for.
+unbiased, the requested size) and the generated CSV.
+
+`tests/test_optimizer.py` guards the search space, including the case behind
+finding 2: seed 8 draws five wells that all sit above the optimum in glutamine,
+and the run has to reach it anyway. Restoring the data-derived box fails 18 of
+these tests — a regression test is only worth having if you have watched it
+fail on the bug it describes.
+
+Throughout, the optimum is located by scanning the surface rather than
+hardcoded, so the tests survive a retuned surface and don't restate the answer
+the optimizer is searching for.
 
 ## Next
 
@@ -262,5 +271,3 @@ retuned surface and don't restate the answer the optimizer is searching for.
   the GP's own noise estimate would be principled instead of hand-set.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
-- Add a test that fails on finding 2. Nothing in the suite would have caught a
-  search box that excludes the optimum — it took a diagnostic script to see it.
