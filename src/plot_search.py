@@ -79,7 +79,7 @@ def collect(start, n_iterations=N_ITERATIONS, seed=SEED):
 
 def draw():
     start = starting_data(N_START_WELLS, seed=SEED)
-    grid = build_grid(start)
+    grid = build_grid()
     G, Q, Z = true_surface(grid)
     peak_g, peak_q = true_peak(G, Q, Z)
     arms = collect(start)

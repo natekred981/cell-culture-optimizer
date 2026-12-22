@@ -2,17 +2,23 @@ import numpy as np
 import pandas as pd
 
 from src.acquisition import expected_improvement
-from src.generate_dataset import simulate_experiment
+from src.generate_dataset import GLUCOSE_MM, GLUTAMINE_MM, simulate_experiment
 from src.model import DATA, fit_gp
 
 INITIAL_CELLS = 1000
 
+# The concentrations the assay can prepare -- a property of the lab, fixed
+# before any well is run. Deriving these from the data instead lets the box
+# collapse around a small sample and shut the optimum out of the search
+# entirely, and the optimizer then recommends the wall nearest to it.
+SEARCH_BOUNDS = ((min(GLUCOSE_MM), max(GLUCOSE_MM)),
+                 (min(GLUTAMINE_MM), max(GLUTAMINE_MM)))
 
-def build_grid(df, n=120):
-    """Glucose x glutamine candidate grid spanning the measured range (n*n points)."""
-    glucose = np.linspace(df.glucose_mM.min(), df.glucose_mM.max(), n)
-    glutamine = np.linspace(df.glutamine_mM.min(), df.glutamine_mM.max(), n)
-    G, Q = np.meshgrid(glucose, glutamine)
+
+def build_grid(n=120, bounds=SEARCH_BOUNDS):
+    """Glucose x glutamine candidate grid over the assay's range (n*n points)."""
+    (g_lo, g_hi), (q_lo, q_hi) = bounds
+    G, Q = np.meshgrid(np.linspace(g_lo, g_hi, n), np.linspace(q_lo, q_hi, n))
     return np.column_stack([G.ravel(), Q.ravel()])
 
 
@@ -27,7 +33,7 @@ def recommend(df, grid):
 def run_optimization(df, n_iterations=10, seed=0, verbose=True):
     rng = np.random.default_rng(seed)
     df = df.copy()
-    grid = build_grid(df)
+    grid = build_grid()
 
     for i in range(n_iterations):
         # 1. refit the model on everything measured so far

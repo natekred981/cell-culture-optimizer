@@ -10,9 +10,10 @@ response surface and Expected Improvement picks the next 10 wells to run.
 
 The interesting part isn't the model — a GP with Expected Improvement is
 textbook. It's what the evaluation harness found when the optimizer was
-measured against a control instead of being assumed to work.
+measured against a control instead of being assumed to work: two separate bugs,
+neither of which raised an error or looked wrong in a plot.
 
-## The finding: a badly set exploration margin makes EI no better than random
+## Finding 1: a badly set exploration margin makes EI lose to random search
 
 Expected Improvement has a parameter, ξ, that sets how much a candidate must be
 expected to beat the best result so far before it counts as an improvement. It
@@ -26,15 +27,16 @@ unmapped, and then recommended a point on the edge of the search box.
 Both rows below are the same optimizer over 15 seeds, starting from 5 wells,
 with a 10-experiment budget. Only ξ differs:
 
-| | mean fold change | std | worst run | recommended the grid edge | median miss |
+| | mean fold change | std | worst run | recommended an edge | median miss |
 |---|---|---|---|---|---|
-| ξ = 0.01 | 11.499 | 0.899 | 9.771 | 4 of 15 | 6.28 mM |
-| **ξ = 1.5** | **12.002** | **0.661** | 9.771 | **1 of 15** | **2.41 mM** |
-| random search | 11.432 | 1.817 | 5.268 | 0 of 15 | — |
-| no new experiments | 6.443 | 3.777 | 1.492 | — | — |
+| ξ = 0.01 | 11.611 | 1.041 | 8.666 | 2 of 15 | 5.19 mM |
+| **ξ = 1.5** | **12.105** | **0.365** | **11.186** | **0 of 15** | **4.07 mM** |
+| random search | 11.812 | 0.778 | 10.046 | 0 of 15 | — |
+| no new experiments | 7.185 | 3.669 | 1.639 | — | — |
 
-At ξ = 0.01 the optimizer is a coin flip against picking points at random
-(11.499 vs 11.432, against a spread of ~0.9). Raising ξ above the noise floor is
+At ξ = 0.01 the optimizer is *worse than picking points at random* — 11.611
+against 11.812, with a wider spread and a worse worst case. All that machinery,
+and it loses to a random number generator. Raising ξ above the noise floor is
 what makes it an optimizer.
 
 ![Where each method spent its 10 experiments](figures/search_paths.png)
@@ -45,25 +47,54 @@ experiments land on the right-hand boundary of the search box — the model keep
 betting on a fold change it has already resolved, never tests the interior, and
 recommends a point 16 mM from the optimum. At ξ = 1.5 the same code spends its
 budget across the box and lands beside the peak. Random search covers the space
-but has no reason to concentrate anywhere, so it finishes near the edge too.
+evenly but has no reason to concentrate anywhere, so it finishes about 11 mM out.
 
 Two things worth noticing:
 
-**The win is in the variance, not the mean.** At ξ = 1.5 the mean improves by
-0.57 over random search, but the standard deviation falls from 1.82 to 0.66 and
-the worst run from 5.27 to 9.77. Random search occasionally stumbles onto
-something excellent and occasionally recommends a formulation at 43% of the best
-achievable. A lab runs the recommendation once — it doesn't get to average over
-fifteen parallel universes — so reliability matters more than the average.
+**The win is mostly in the variance, not the mean.** At ξ = 1.5 the mean
+improves by 0.29 over random search — but the standard deviation halves, from
+0.78 to 0.37, and the worst run rises from 10.05 to 11.19. A lab runs the
+recommendation once; it doesn't get to average over fifteen parallel universes,
+so reliability matters more than the average. Quoting only the means would have
+made this look like a rounding error.
 
-**Five seeds were not enough to see any of this.** An earlier run at 5 seeds put
-Bayesian optimization *below* random search and showed no variance gap at all.
-Five samples cannot estimate a standard deviation, and the standard deviation
-turned out to be the whole story.
+**Five seeds were not enough to see any of this.** An earlier run at 5 seeds
+showed no variance gap at all and ranked the methods differently. Five samples
+cannot estimate a standard deviation, and the standard deviation turned out to
+be the whole story.
 
-Known limitation: 1 run in 15 still recommends the edge of the search box
-(glucose 35 mM, glutamine 4.5 mM), which is where the worst case comes from.
-Raising ξ reduced the edge-chasing without eliminating it.
+## Finding 2: the search box was inferred from the data, so it could exclude the answer
+
+With ξ fixed, 1 run in 15 still recommended a point hard against the edge of the
+search box, and that run was the worst case. The acquisition function turned out
+not to be at fault.
+
+`build_grid` used to take the candidate box from the min and max of the wells
+observed so far. That reads as harmless — search where you have data — but the
+box is then a property of the *sample*, not of the experiment. Starting from 5
+wells drawn out of 20, it collapsed:
+
+| seed | glucose box | glutamine box | optimum inside? | recommended | miss |
+|---|---|---|---|---|---|
+| 8 | 8.0–35.0 | **4.5–7.5** | **no** | (35.0, 4.50) | 16.3 mM |
+| 10 | **2.0–16.0** | 1.5–7.5 | **no** | (16.0, 3.77) | 2.7 mM |
+| 11 | 2.0–20.0 | 1.5–7.5 | on the rim | (20.0, 3.87) | 1.3 mM |
+
+Seed 8 drew five wells that all had glutamine at 4.5 mM or above, so the box
+started above the optimum and the optimizer could not reach it at any point in
+the run. Pressing against the nearest wall was the correct response to the
+question it was asked. The optimizer was not failing to find the answer; the
+answer had been excluded from the search.
+
+The fix is one line of intent: the box is the range of concentrations the assay
+can prepare, fixed before any well is run, and it now comes from the
+experimental design rather than from the data. Edge recommendations went from
+2 of 15 to **0 of 15**, the worst run from 8.67 to 11.19.
+
+This one helped every arm, not just the Bayesian one — random search was
+drawing from the same collapsed box. That's the argument for having controls at
+all: a bug in shared infrastructure moves every number, and without a baseline
+to move alongside it you would read it as a property of your method.
 
 ## Quick start
 
@@ -138,7 +169,10 @@ over the GP's posterior, with the ξ margin described above.
 
 **6. The loop (`src/optimizer.py`).** Fit the GP → predict mean and standard
 deviation over a 120 × 120 grid → score every candidate with EI → run the
-best one → record it → refit. After the budget is spent, `recommend` returns
+best one → record it → refit. The grid spans `SEARCH_BOUNDS`, the
+concentrations the assay can prepare, taken from the experimental design and
+fixed before the first well — see finding 2 for what happens when it is read off
+the data instead. After the budget is spent, `recommend` returns
 where the GP predicts the peak, **not** the best well observed. With 5% noise
 the luckiest well is usually a noisy overshoot rather than the true best point.
 
@@ -175,9 +209,9 @@ underdetermined:
 
 | method | mean | std | worst |
 |---|---|---|---|
-| bayesian | 12.002 | 0.661 | 9.771 |
-| random | 11.432 | 1.817 | 5.268 |
-| no new experiments | 6.443 | 3.777 | 1.492 |
+| bayesian | 12.105 | 0.365 | 11.186 |
+| random | 11.812 | 0.778 | 10.046 |
+| no new experiments | 7.185 | 3.669 | 1.639 |
 
 **From all 20 starting wells:**
 
@@ -223,9 +257,10 @@ retuned surface and don't restate the answer the optimizer is searching for.
 
 ## Next
 
-- Chase the remaining edge-of-grid recommendation, the source of the worst case.
-  The figure above suggests why it happens: uncertainty is highest where the data
-  runs out, which is the boundary, and nothing in EI penalises a point for
-  sitting there.
+- Tune ξ rather than guessing it. 1.5 was chosen as "comfortably above the noise
+  floor" and works, but nothing here shows it is the best choice; scaling it with
+  the GP's own noise estimate would be principled instead of hand-set.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
+- Add a test that fails on finding 2. Nothing in the suite would have caught a
+  search box that excludes the optimum — it took a diagnostic script to see it.

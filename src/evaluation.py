@@ -35,7 +35,7 @@ def run_random_search(df, n_iterations=10, seed=0, verbose=False):
     """Control group: same budget as run_optimization, but points picked at random."""
     rng = np.random.default_rng(seed)
     df = df.copy()
-    grid = build_grid(df)
+    grid = build_grid()
     # Same bounds the optimizer searches over.
     (g_lo, q_lo), (g_hi, q_hi) = grid.min(axis=0), grid.max(axis=0)
 
@@ -74,7 +74,7 @@ def compare(seeds=range(15), n_iterations=10, n_start_wells=None):
     for seed in seeds:
         start = starting_data(n_start_wells, seed=seed)
         # Baseline: recommend from the starting wells alone, no new experiments.
-        g, q = recommend(start, build_grid(start))
+        g, q = recommend(start, build_grid())
         rows.append({"method": "no_new_experiments", "seed": seed, "glucose_mM": g,
                      "glutamine_mM": q, "confirmed_fold": confirm(g, q)})
 
