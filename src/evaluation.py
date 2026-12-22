@@ -66,7 +66,7 @@ def starting_data(n_wells=None, seed=0):
     return df.sample(n=n_wells, random_state=seed).reset_index(drop=True)
 
 
-def compare(seeds=range(5), n_iterations=10, n_start_wells=None):
+def compare(seeds=range(15), n_iterations=10, n_start_wells=None):
     """Run both methods on identical starting data, grade both recommendations."""
     methods = {"bayesian": run_optimization, "random": run_random_search}
     rows = []
