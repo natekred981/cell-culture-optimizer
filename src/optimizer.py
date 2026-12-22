@@ -22,6 +22,21 @@ def build_grid(n=120, bounds=SEARCH_BOUNDS):
     return np.column_stack([G.ravel(), Q.ravel()])
 
 
+def record_experiment(df, glucose_mM, glutamine_mM, rng):
+    """Run one (simulated) well and append it to df. Returns its fold change."""
+    final = simulate_experiment(glucose_mM, glutamine_mM,
+                                initial_cells=INITIAL_CELLS, rng=rng)
+    df.loc[len(df)] = {
+        "well_id": f"W{len(df) + 1:03d}",
+        "glucose_mM": glucose_mM,
+        "glutamine_mM": glutamine_mM,
+        "initial_cells": INITIAL_CELLS,
+        "final_cells": final,
+        "fold_change": final / INITIAL_CELLS,
+    }
+    return final / INITIAL_CELLS
+
+
 def recommend(df, grid):
     """Where a GP fit on all of df predicts the peak, not the luckiest well."""
     gp, scaler = fit_gp(df)
@@ -45,24 +60,16 @@ def run_optimization(df, n_iterations=10, seed=0, verbose=True):
         ei = expected_improvement(mu, sigma, df.fold_change.max())
         # 4. pick the most promising candidate
         g, q = grid[ei.argmax()]
-        # 5. run the (simulated) experiment
-        final = simulate_experiment(g, q, initial_cells=INITIAL_CELLS, rng=rng)
-        # 6. record it
-        df.loc[len(df)] = {
-            "well_id": f"W{len(df) + 1:03d}",
-            "glucose_mM": g,
-            "glutamine_mM": q,
-            "initial_cells": INITIAL_CELLS,
-            "final_cells": final,
-            "fold_change": final / INITIAL_CELLS,
-        }
-        # 7. report
+        # 5. run it and record it
+        fold = record_experiment(df, g, q, rng)
+        # 6. report
         if verbose:
             print(f"iter {i + 1:2d}: glucose={g:6.2f} mM, glutamine={q:5.2f} mM -> "
-                  f"fold change {final / INITIAL_CELLS:.3f} (best so far {df.fold_change.max():.3f})")
+                  f"fold change {fold:.3f} (best so far {df.fold_change.max():.3f})")
 
     g, q = recommend(df, grid)
-    print(f"recommendation: glucose={g:6.2f} mM, glutamine={q:5.2f} mM")
+    if verbose:
+        print(f"recommendation: glucose={g:6.2f} mM, glutamine={q:5.2f} mM")
 
     return df, (g, q)
 

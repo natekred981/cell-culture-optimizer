@@ -9,9 +9,10 @@ count after 72 hours. Starting from 20 wells, a Gaussian process models the
 response surface and Expected Improvement picks the next 10 wells to run.
 
 The interesting part isn't the model — a GP with Expected Improvement is
-textbook. It's what the evaluation harness found when the optimizer was
-measured against a control instead of being assumed to work: two separate bugs,
-neither of which raised an error or looked wrong in a plot.
+textbook. It's what the evaluation harness found once the optimizer was
+measured against controls instead of assumed to work: two bugs that raised no
+error and looked fine in a plot, and then a third result about how the budget
+should be spent once you admit that a lab runs wells in parallel.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -96,6 +97,62 @@ drawing from the same collapsed box. That's the argument for having controls at
 all: a bug in shared infrastructure moves every number, and without a baseline
 to move alongside it you would read it as a property of your method.
 
+## Finding 3: what matters is rounds of feedback, not experiments
+
+The loop above picks one well, runs it, refits, and picks again. No lab works
+that way. A 72-hour culture means ten sequential experiments is a month of bench
+time, so wells go onto a plate and run in parallel — and then the question is
+not "what is the best next well?" but "what are the best ten wells, chosen
+before any of them is run?"
+
+Expected Improvement cannot answer that. It scores a *single* next point, so
+taking its top ten candidates returns ten neighbours of the same maximum: the
+score has no way to know the first nine are already spoken for. Ten wells spent
+re-measuring one spot is close to spending one.
+
+`src/batch.py` uses the **kriging believer** instead. After choosing a point it
+adds that point to the model as if it had already been run and returned exactly
+what the model predicts. The invented reading moves nothing the model believes
+about the mean, but it collapses the uncertainty around that point, so the next
+pick has to look elsewhere. The lies are never run and never recorded.
+
+Every row below spends exactly 10 experiments on identical starting data over
+15 seeds. The only difference is how many times the model sees results and
+reacts before committing the rest:
+
+| layout | mean | std | worst | plate spread | lab days |
+|---|---|---|---|---|---|
+| 10 rounds of 1 | 12.105 | 0.365 | 11.186 | 13.9 mM | 30 |
+| 5 rounds of 2 | 11.932 | 0.522 | 10.384 | 14.7 mM | 15 |
+| 2 rounds of 5 | 11.505 | 1.014 | 8.827 | 14.1 mM | 6 |
+| 1 round of 10 | 11.041 | 2.113 | 4.123 | 13.4 mM | 3 |
+| 1 round of 10, naive top-10 | 10.696 | 1.404 | 6.688 | **4.5 mM** | 3 |
+
+The spread column confirms the mechanism the believer was built to prevent:
+naive top-10 places its wells 4.5 mM apart on average, a third of the distance
+every other layout manages, and finishes last.
+
+**Feedback is the scarce resource, not wells.** The experiments are held fixed
+and performance still falls monotonically as rounds are removed — 12.105 to
+11.041 — while the standard deviation grows almost sixfold. What the sequential
+loop was buying was never the ten measurements; it was the nine chances to
+change its mind.
+
+**But most of that is recoverable cheaply.** Two wells per round keeps 98.6% of
+sequential performance for half the calendar time; five per round keeps 95% for
+a fifth of it. For a real lab that trade is worth making, and it is the kind of
+question this harness exists to answer.
+
+**One round is where it gets dangerous.** The single-plate worst case, 4.123, is
+the worst number anywhere in this project — worse than the naive strategy it
+beats on average. Seed 14 explains it: its five starting wells all land in the
+low-growth corner, the GP fitted to them puts the peak near (8 mM, 1.5 mM), and
+with no feedback the believer commits all ten wells to that corner, marching
+along glutamine = 0.5 mM. Collapsing uncertainty around points a wrong model
+likes makes it confident in the wrong place, and nothing comes back to correct
+it until the budget is gone. Batching doesn't just cost you accuracy on average;
+it removes the mechanism that recovers from a bad start.
+
 ## Quick start
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -113,6 +170,10 @@ uv run python -m src.optimizer
 ```
 
 ```bash
+uv run python -m src.batch
+```
+
+```bash
 uv run python -m src.evaluation
 ```
 
@@ -121,8 +182,9 @@ uv run pytest
 ```
 
 `generate_dataset` rewrites `data/experiments.csv`; the file is committed, so
-this is only needed after changing the simulator. `optimizer` runs the loop once
-and prints each experiment it chooses. `evaluation` runs the full comparison and
+this is only needed after changing the simulator. `optimizer` runs the sequential
+loop once and prints each experiment it chooses. `batch` runs the same budget as
+plates of various sizes. `evaluation` runs every comparison in this README and
 takes a few minutes.
 
 ## How it works
@@ -236,11 +298,13 @@ src/generate_dataset.py       noisy lab interface + starting grid
 src/model.py                  Gaussian process fit
 src/acquisition.py            Expected Improvement
 src/optimizer.py              the experiment-picking loop
-src/evaluation.py             EI vs random vs do-nothing
+src/batch.py                  choosing a whole plate at once
+src/evaluation.py             EI vs random vs do-nothing, and plate layouts
 src/plot_search.py            draws figures/search_paths.png
 figures/search_paths.png      where each method spent its experiments
 tests/test_simulation.py      the surface and the lab interface
 tests/test_optimizer.py       the search space, incl. the finding-2 regression
+tests/test_batch.py           plate selection and the clustering it prevents
 ```
 
 `src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
@@ -260,6 +324,10 @@ and the run has to reach it anyway. Restoring the data-derived box fails 18 of
 these tests — a regression test is only worth having if you have watched it
 fail on the bug it describes.
 
+`tests/test_batch.py` pins the property a plate has to have: ten distinct wells,
+spread out rather than stacked on one maximum, and the believer's invented
+readings discarded rather than recorded as data.
+
 Throughout, the optimum is located by scanning the surface rather than
 hardcoded, so the tests survive a retuned surface and don't restate the answer
 the optimizer is searching for.
@@ -271,3 +339,9 @@ the optimizer is searching for.
   the GP's own noise estimate would be principled instead of hand-set.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
+- Try local penalisation against the kriging believer. The believer's weakness
+  is visible in finding 3: it collapses uncertainty around points a wrong model
+  likes, so a bad first round makes it confident rather than curious.
+- Seed the first plate by space-filling rather than by EI. Nothing can be
+  believed about a surface fitted to five wells, which is exactly when one-round
+  batching fails worst.

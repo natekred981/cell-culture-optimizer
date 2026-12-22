@@ -10,9 +10,11 @@ Run: python -m src.evaluation
 import numpy as np
 import pandas as pd
 
+from src.batch import run_batch_optimization
 from src.generate_dataset import simulate_experiment
 from src.model import DATA
-from src.optimizer import INITIAL_CELLS, build_grid, recommend, run_optimization
+from src.optimizer import (INITIAL_CELLS, build_grid, recommend,
+                           record_experiment, run_optimization)
 
 CONFIRM_WELLS = 30
 CONFIRM_SEED = 10_000  # kept well away from the per-run seeds
@@ -42,18 +44,10 @@ def run_random_search(df, n_iterations=10, seed=0, verbose=False):
     for i in range(n_iterations):
         g = rng.uniform(g_lo, g_hi)
         q = rng.uniform(q_lo, q_hi)
-        final = simulate_experiment(g, q, initial_cells=INITIAL_CELLS, rng=rng)
-        df.loc[len(df)] = {
-            "well_id": f"W{len(df) + 1:03d}",
-            "glucose_mM": g,
-            "glutamine_mM": q,
-            "initial_cells": INITIAL_CELLS,
-            "final_cells": final,
-            "fold_change": final / INITIAL_CELLS,
-        }
+        fold = record_experiment(df, g, q, rng)
         if verbose:
             print(f"iter {i + 1:2d}: glucose={g:6.2f} mM, glutamine={q:5.2f} mM -> "
-                  f"fold change {final / INITIAL_CELLS:.3f}")
+                  f"fold change {fold:.3f}")
 
     return df, recommend(df, grid)
 
@@ -86,8 +80,47 @@ def compare(seeds=range(15), n_iterations=10, n_start_wells=None):
     return pd.DataFrame(rows)
 
 
-def summarize(results):
-    return (results.groupby("method")
+# How the same 10-experiment budget can be laid out, from fully sequential to a
+# single plate chosen up front. Feedback rounds fall as the plates get bigger.
+PLATE_LAYOUTS = {
+    "10 rounds of 1": dict(batch_size=1, n_rounds=10),
+    "5 rounds of 2": dict(batch_size=2, n_rounds=5),
+    "2 rounds of 5": dict(batch_size=5, n_rounds=2),
+    "1 round of 10": dict(batch_size=10, n_rounds=1),
+    "1 round of 10, naive": dict(batch_size=10, n_rounds=1, strategy="naive"),
+}
+
+
+def spread(points):
+    """Mean distance between chosen wells: small means the plate re-tests itself."""
+    d = [np.hypot(*(a - b)) for i, a in enumerate(points) for b in points[i + 1:]]
+    return float(np.mean(d))
+
+
+def compare_batching(seeds=range(15), n_start_wells=5, layouts=PLATE_LAYOUTS):
+    """What does choosing experiments in parallel cost, against the same budget?
+
+    Every layout spends exactly 10 experiments. They differ only in how many
+    times the model gets to see results and react before committing the rest.
+    """
+    rows = []
+    for seed in seeds:
+        start = starting_data(n_start_wells, seed=seed)
+        for name, kwargs in layouts.items():
+            df, (g, q) = run_batch_optimization(start, seed=seed, **kwargs)
+            chosen = df.iloc[len(start):][["glucose_mM", "glutamine_mM"]].values
+            rows.append({"layout": name, "seed": seed, "glucose_mM": g,
+                         "glutamine_mM": q, "confirmed_fold": confirm(g, q),
+                         "spread_mM": spread(chosen),
+                         # One round is one 72-hour culture, however many wells
+                         # it holds. This is the column the lab actually cares
+                         # about: wells are cheap next to waiting.
+                         "days": kwargs["n_rounds"] * 3})
+    return pd.DataFrame(rows)
+
+
+def summarize(results, by="method"):
+    return (results.groupby(by, sort=False)
             .agg(confirmed_mean=("confirmed_fold", "mean"),
                  confirmed_std=("confirmed_fold", "std"),
                  confirmed_worst=("confirmed_fold", "min"),
@@ -104,3 +137,11 @@ if __name__ == "__main__":
         label = "all 20 starting wells" if n_start_wells is None else f"{n_start_wells} starting wells"
         print(f"\n=== Starting from {label} ===")
         print(summarize(compare(n_start_wells=n_start_wells)))
+
+    print("\n=== The same 10 experiments, laid out in plates (5 starting wells) ===")
+    batched = compare_batching()
+    per_layout = batched.groupby("layout", sort=False)
+    table = summarize(batched, by="layout")
+    table["spread_mM"] = per_layout.spread_mM.mean().round(1)
+    table["days"] = per_layout.days.first()
+    print(table.drop(columns=["glucose_mM", "glutamine_mM"]))
