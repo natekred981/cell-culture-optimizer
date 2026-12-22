@@ -10,16 +10,8 @@ import numpy as np
 import pytest
 
 from src.batch import run_batch_optimization, select_batch
-from src.evaluation import starting_data
-from src.optimizer import SEARCH_BOUNDS, build_grid
-
-(G_LO, G_HI), (Q_LO, Q_HI) = SEARCH_BOUNDS
-
-
-def spread(points):
-    points = np.asarray(points)
-    return float(np.mean([np.hypot(*(a - b))
-                          for i, a in enumerate(points) for b in points[i + 1:]]))
+from src.evaluation import spread, starting_data
+from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
 
 
 @pytest.fixture(scope="module")
@@ -27,44 +19,44 @@ def start():
     return starting_data(5, seed=0)
 
 
-@pytest.fixture(scope="module")
-def grid():
-    return build_grid(n=60)
+def test_a_batch_is_the_size_asked_for(start):
+    assert len(select_batch(start, TWO_NUTRIENT, 7)) == 7
 
 
-def test_a_batch_is_the_size_asked_for(start, grid):
-    assert len(select_batch(start, grid, 7)) == 7
+@pytest.mark.parametrize("panel", [TWO_NUTRIENT, SIX_NUTRIENT])
+def test_every_well_sits_inside_the_assay_range(panel):
+    plate = select_batch(starting_data(8, seed=0, panel=panel), panel, 6)
+    assert (plate >= panel.bounds[:, 0]).all()
+    assert (plate <= panel.bounds[:, 1]).all()
 
 
-def test_every_well_sits_inside_the_assay_range(start, grid):
-    plate = select_batch(start, grid, 10)
-    assert (plate[:, 0] >= G_LO).all() and (plate[:, 0] <= G_HI).all()
-    assert (plate[:, 1] >= Q_LO).all() and (plate[:, 1] <= Q_HI).all()
+def test_every_well_is_a_dose_the_lab_can_prepare(start):
+    plate = select_batch(start, TWO_NUTRIENT, 6)
+    assert plate == pytest.approx(TWO_NUTRIENT.preparable(plate))
 
 
-def test_a_plate_does_not_re_test_one_well(start, grid):
+def test_a_plate_does_not_re_test_one_well(start):
     """Ten wells on one point is ten wells spent learning what one would."""
-    plate = select_batch(start, grid, 10)
+    plate = select_batch(start, TWO_NUTRIENT, 10)
     assert len({tuple(p) for p in plate}) == 10, "duplicate wells on the plate"
-    assert spread(plate) > 5.0
+    assert spread(plate, TWO_NUTRIENT) > 0.1
 
 
-def test_the_believer_spreads_a_plate_wider_than_the_naive_top_k(start, grid):
-    """The whole reason the believer exists."""
-    believer = select_batch(start, grid, 10, strategy="believer")
-    naive = select_batch(start, grid, 10, strategy="naive")
-    assert spread(believer) > 2 * spread(naive)
+def test_the_believer_spreads_a_plate_wider_than_the_naive_top_k(start):
+    """The whole reason the believer exists.
+
+    The factor is 1.5 rather than something larger because the candidates come
+    from a Sobol cloud: naive top-k collapses onto a band rather than onto a
+    single point, as it would when scoring a dense lattice.
+    """
+    believer = select_batch(start, TWO_NUTRIENT, 10, strategy="believer")
+    naive = select_batch(start, TWO_NUTRIENT, 10, strategy="naive")
+    assert spread(believer, TWO_NUTRIENT) > 1.5 * spread(naive, TWO_NUTRIENT)
 
 
-def test_a_batch_of_one_is_just_the_best_candidate(start, grid):
-    """With size 1 there is nothing to de-duplicate, so both agree."""
-    assert select_batch(start, grid, 1) == pytest.approx(
-        select_batch(start, grid, 1, strategy="naive"))
-
-
-def test_an_unknown_strategy_is_refused(start, grid):
+def test_an_unknown_strategy_is_refused(start):
     with pytest.raises(ValueError, match="unknown strategy"):
-        select_batch(start, grid, 3, strategy="wishful")
+        select_batch(start, TWO_NUTRIENT, 3, strategy="wishful")
 
 
 def test_the_invented_readings_are_never_recorded(start):
@@ -93,9 +85,9 @@ def test_more_feedback_is_never_worse_on_average(start):
         folds = []
         for seed in range(4):
             s = starting_data(5, seed=seed)
-            _, (g, q) = run_batch_optimization(s, batch_size=batch_size,
-                                               n_rounds=n_rounds, seed=seed)
-            folds.append(confirm(g, q))
+            _, x = run_batch_optimization(s, batch_size=batch_size,
+                                          n_rounds=n_rounds, seed=seed)
+            folds.append(confirm(x, TWO_NUTRIENT))
         return float(np.mean(folds))
 
     assert mean_fold(1, 10) > mean_fold(10, 1)

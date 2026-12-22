@@ -16,6 +16,7 @@ import pytest
 from src.evaluation import starting_data
 from src.generate_dataset import GLUCOSE_MM, GLUTAMINE_MM
 from src.optimizer import SEARCH_BOUNDS, build_grid, run_optimization
+from src.panel import TWO_NUTRIENT
 from src.simulation import simulation_formula
 
 (G_LO, G_HI), (Q_LO, Q_HI) = SEARCH_BOUNDS
@@ -51,6 +52,10 @@ def test_the_search_box_contains_the_answer():
     """If the design doesn't bracket the optimum, no optimizer can find it."""
     assert G_LO < PEAK_G < G_HI
     assert Q_LO < PEAK_Q < Q_HI
+
+
+def test_the_bounds_are_the_panel_the_lab_prepares():
+    assert SEARCH_BOUNDS == tuple(tuple(b) for b in TWO_NUTRIENT.bounds)
 
 
 @pytest.mark.parametrize("seed", range(15))

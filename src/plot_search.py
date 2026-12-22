@@ -11,7 +11,6 @@ recommendation -- the optimizer and the evaluation harness stay blind.
 Run: python -m src.plot_search
 """
 
-import functools
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -19,10 +18,9 @@ import numpy as np
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 
-from src import optimizer
-from src.acquisition import expected_improvement
-from src.evaluation import confirm, run_random_search, starting_data
+from src.evaluation import confirm, run_random_search, spread, starting_data
 from src.optimizer import build_grid, run_optimization
+from src.panel import TWO_NUTRIENT
 from src.simulation import simulation_formula
 
 OUTPUT = Path(__file__).resolve().parent.parent / "figures" / "search_paths.png"
@@ -55,22 +53,15 @@ def true_peak(G, Q, Z):
     return G[i], Q[i]
 
 
-def spread(points):
-    """Mean distance between chosen experiments: small means it kept re-testing."""
-    d = [np.hypot(*(a - b)) for i, a in enumerate(points) for b in points[i + 1:]]
-    return float(np.mean(d))
-
-
 def collect(start, n_iterations=N_ITERATIONS, seed=SEED):
     """Run all three arms on identical starting data; return what each chose."""
     arms = []
 
     for label, xi in (("Expected Improvement (ξ = 0.01)", 0.01),
                       ("Expected Improvement (ξ = 1.5)", 1.5)):
-        optimizer.expected_improvement = functools.partial(expected_improvement, xi=xi)
-        df, rec = run_optimization(start, n_iterations=n_iterations, seed=seed, verbose=False)
+        df, rec = run_optimization(start, n_iterations=n_iterations, seed=seed,
+                                    xi=xi, verbose=False)
         arms.append((label, df, rec))
-    optimizer.expected_improvement = expected_improvement
 
     df, rec = run_random_search(start, n_iterations=n_iterations, seed=seed)
     arms.append(("Random search", df, rec))
@@ -104,7 +95,8 @@ def draw():
 
         ax.set_title(label, fontsize=11.5, color=INK, pad=22)
         ax.text(0.5, 1.012,
-                f"confirmed {confirm(rec_g, rec_q):.2f}  ·  spread {spread(chosen):.1f} mM",
+                f"confirmed {confirm((rec_g, rec_q), TWO_NUTRIENT):.2f}  ·  "
+                f"spread {spread(chosen, TWO_NUTRIENT):.2f} of the box",
                 transform=ax.transAxes, ha="center", va="bottom",
                 fontsize=9.5, color=NEUTRAL)
         ax.set_xlabel("glucose (mM)", fontsize=10, color=NEUTRAL, labelpad=8)

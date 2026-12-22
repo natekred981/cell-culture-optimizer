@@ -1,8 +1,12 @@
 """Does choosing experiments with Expected Improvement beat choosing at random?
 
-Both methods start from the same wells, run the same number of extra experiments,
-and recommend the same way. The only difference is how each next point is chosen.
+Every method starts from the same wells, runs the same number of extra
+experiments, and recommends the same way. The only difference is how each one
+picks its next point.
 
+Nothing here imports the response surface or hardcodes the optimum. A
+recommendation is graded the way a lab would grade it: run replicate wells at
+the recommended concentrations and average them.
 
 Run: python -m src.evaluation
 """
@@ -11,16 +15,15 @@ import numpy as np
 import pandas as pd
 
 from src.batch import run_batch_optimization
-from src.generate_dataset import simulate_experiment
-from src.model import DATA
-from src.optimizer import (INITIAL_CELLS, build_grid, recommend,
-                           record_experiment, run_optimization)
+from src.model import DATA, fit_gp, length_scales
+from src.optimizer import recommend, run_optimization
+from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
 
 CONFIRM_WELLS = 30
 CONFIRM_SEED = 10_000  # kept well away from the per-run seeds
 
 
-def confirm(g, q, n_wells=CONFIRM_WELLS, seed=CONFIRM_SEED):
+def confirm(x, panel=TWO_NUTRIENT, n_wells=CONFIRM_WELLS, seed=CONFIRM_SEED):
     """Grade a recommendation like a lab would: replicate wells, then average.
 
     Averaging n_wells measurements shrinks the 5% experimental noise by
@@ -28,54 +31,74 @@ def confirm(g, q, n_wells=CONFIRM_WELLS, seed=CONFIRM_SEED):
     without anyone peeking at the true response surface.
     """
     rng = np.random.default_rng(seed)
-    wells = [simulate_experiment(g, q, initial_cells=INITIAL_CELLS, rng=rng) / INITIAL_CELLS
-             for _ in range(n_wells)]
-    return float(np.mean(wells))
+    wells = [panel.measure(x, rng) for _ in range(n_wells)]
+    return float(np.mean(wells)) / 1000
 
 
-def run_random_search(df, n_iterations=10, seed=0, verbose=False):
-    """Control group: same budget as run_optimization, but points picked at random."""
+def run_random_search(df, n_iterations=10, seed=0, panel=TWO_NUTRIENT, verbose=False):
+    """Control group: same budget as run_optimization, points picked at random.
+
+    Draws from the same box the optimizer searches, so the arms differ only in
+    how they choose.
+    """
     rng = np.random.default_rng(seed)
     df = df.copy()
-    grid = build_grid()
-    # Same bounds the optimizer searches over.
-    (g_lo, q_lo), (g_hi, q_hi) = grid.min(axis=0), grid.max(axis=0)
+    lo, hi = panel.bounds[:, 0], panel.bounds[:, 1]
 
     for i in range(n_iterations):
-        g = rng.uniform(g_lo, g_hi)
-        q = rng.uniform(q_lo, q_hi)
-        fold = record_experiment(df, g, q, rng)
+        fold = panel.record(df, rng.uniform(lo, hi), rng)
         if verbose:
-            print(f"iter {i + 1:2d}: glucose={g:6.2f} mM, glutamine={q:5.2f} mM -> "
-                  f"fold change {fold:.3f}")
+            print(f"iter {i + 1:2d}: fold change {fold:.3f}")
 
-    return df, recommend(df, grid)
+    return df, recommend(df, panel, seed=seed)
 
 
-def starting_data(n_wells=None, seed=0):
-    """The 20-well grid, or a random subset of it to make the problem harder."""
+def starting_data(n_wells=None, seed=0, panel=TWO_NUTRIENT):
+    """The committed 20-well grid, a subset of it, or a fresh screen.
+
+    The two-nutrient problem has a committed dataset; a six-nutrient screen is
+    generated on demand, since a full factorial of six nutrients is 15,625
+    wells and nobody runs that.
+    """
+    if panel is not TWO_NUTRIENT:
+        return panel.starting_data(n_wells, seed=seed)
     df = pd.read_csv(DATA)
     if n_wells is None:
         return df
     return df.sample(n=n_wells, random_state=seed).reset_index(drop=True)
 
 
-def compare(seeds=range(15), n_iterations=10, n_start_wells=None):
-    """Run both methods on identical starting data, grade both recommendations."""
+def spread(points, panel):
+    """Mean distance between chosen wells, as a fraction of the box.
+
+    Measured in each nutrient's own range so it means the same thing whether
+    the nutrient is dosed in mM or ng/mL, and comparable across panels.
+    """
+    points = np.atleast_2d(points)
+    span = panel.bounds[:, 1] - panel.bounds[:, 0]
+    d = [np.linalg.norm((a - b) / span)
+         for i, a in enumerate(points) for b in points[i + 1:]]
+    return float(np.mean(d)) / np.sqrt(panel.dim)
+
+
+def compare(seeds=range(15), n_iterations=10, n_start_wells=None,
+            panel=TWO_NUTRIENT):
+    """Run each method on identical starting data, grade every recommendation."""
     methods = {"bayesian": run_optimization, "random": run_random_search}
     rows = []
 
     for seed in seeds:
-        start = starting_data(n_start_wells, seed=seed)
+        start = starting_data(n_start_wells, seed=seed, panel=panel)
         # Baseline: recommend from the starting wells alone, no new experiments.
-        g, q = recommend(start, build_grid())
-        rows.append({"method": "no_new_experiments", "seed": seed, "glucose_mM": g,
-                     "glutamine_mM": q, "confirmed_fold": confirm(g, q)})
+        x = recommend(start, panel, seed=seed)
+        rows.append({"method": "no_new_experiments", "seed": seed,
+                     "confirmed_fold": confirm(x, panel)})
 
         for name, run in methods.items():
-            _, (g, q) = run(start, n_iterations=n_iterations, seed=seed, verbose=False)
-            rows.append({"method": name, "seed": seed, "glucose_mM": g,
-                         "glutamine_mM": q, "confirmed_fold": confirm(g, q)})
+            _, x = run(start, n_iterations=n_iterations, seed=seed,
+                       panel=panel, verbose=False)
+            rows.append({"method": name, "seed": seed,
+                         "confirmed_fold": confirm(x, panel)})
 
     return pd.DataFrame(rows)
 
@@ -91,30 +114,25 @@ PLATE_LAYOUTS = {
 }
 
 
-def spread(points):
-    """Mean distance between chosen wells: small means the plate re-tests itself."""
-    d = [np.hypot(*(a - b)) for i, a in enumerate(points) for b in points[i + 1:]]
-    return float(np.mean(d))
-
-
-def compare_batching(seeds=range(15), n_start_wells=5, layouts=PLATE_LAYOUTS):
+def compare_batching(seeds=range(15), n_start_wells=5, layouts=PLATE_LAYOUTS,
+                     panel=TWO_NUTRIENT):
     """What does choosing experiments in parallel cost, against the same budget?
 
-    Every layout spends exactly 10 experiments. They differ only in how many
-    times the model gets to see results and react before committing the rest.
+    Every layout spends the same number of experiments. They differ only in how
+    many times the model sees results and reacts before committing the rest.
     """
     rows = []
     for seed in seeds:
-        start = starting_data(n_start_wells, seed=seed)
+        start = starting_data(n_start_wells, seed=seed, panel=panel)
         for name, kwargs in layouts.items():
-            df, (g, q) = run_batch_optimization(start, seed=seed, **kwargs)
-            chosen = df.iloc[len(start):][["glucose_mM", "glutamine_mM"]].values
-            rows.append({"layout": name, "seed": seed, "glucose_mM": g,
-                         "glutamine_mM": q, "confirmed_fold": confirm(g, q),
-                         "spread_mM": spread(chosen),
+            df, x = run_batch_optimization(start, seed=seed, panel=panel, **kwargs)
+            chosen = df.iloc[len(start):][panel.columns].values
+            rows.append({"layout": name, "seed": seed,
+                         "confirmed_fold": confirm(x, panel),
+                         "spread": spread(chosen, panel),
                          # One round is one 72-hour culture, however many wells
-                         # it holds. This is the column the lab actually cares
-                         # about: wells are cheap next to waiting.
+                         # it holds. This is the column the lab cares about:
+                         # wells are cheap next to waiting.
                          "days": kwargs["n_rounds"] * 3})
     return pd.DataFrame(rows)
 
@@ -123,25 +141,54 @@ def summarize(results, by="method"):
     return (results.groupby(by, sort=False)
             .agg(confirmed_mean=("confirmed_fold", "mean"),
                  confirmed_std=("confirmed_fold", "std"),
-                 confirmed_worst=("confirmed_fold", "min"),
-                 glucose_mM=("glucose_mM", "mean"),
-                 glutamine_mM=("glutamine_mM", "mean"))
+                 confirmed_worst=("confirmed_fold", "min"))
             .sort_values("confirmed_mean", ascending=False)
             .round(3))
+
+
+def relevance_ranking(panel, n_wells, seeds=range(8)):
+    """How the GP ranks the nutrients by influence, and how much it agrees with
+    itself across independent screens of the same size.
+
+    The ARD length scales look like a free answer to "which nutrients matter",
+    but they are an estimate like any other. `agreement` is the fraction of
+    screens that put the same nutrient first; read the ranking only when it is
+    high.
+    """
+    firsts, rankings = [], []
+    for seed in seeds:
+        df = starting_data(n_wells, seed=seed, panel=panel)
+        gp, _ = fit_gp(df, panel)
+        order = [label for label, _ in length_scales(gp, panel)]
+        rankings.append(order)
+        firsts.append(order[0])
+    top = max(set(firsts), key=firsts.count)
+    return rankings[0], firsts.count(top) / len(firsts)
 
 
 if __name__ == "__main__":
     pd.set_option("display.width", 140)
     pd.set_option("display.max_columns", None)
+
     for n_start_wells in (None, 5):
-        label = "all 20 starting wells" if n_start_wells is None else f"{n_start_wells} starting wells"
-        print(f"\n=== Starting from {label} ===")
+        label = ("all 20 starting wells" if n_start_wells is None
+                 else f"{n_start_wells} starting wells")
+        print(f"\n=== Two nutrients, from {label} ===")
         print(summarize(compare(n_start_wells=n_start_wells)))
 
     print("\n=== The same 10 experiments, laid out in plates (5 starting wells) ===")
     batched = compare_batching()
     per_layout = batched.groupby("layout", sort=False)
     table = summarize(batched, by="layout")
-    table["spread_mM"] = per_layout.spread_mM.mean().round(1)
+    table["spread"] = per_layout.spread.mean().round(3)
     table["days"] = per_layout.days.first()
-    print(table.drop(columns=["glucose_mM", "glutamine_mM"]))
+    print(table)
+
+    print("\n=== Six nutrients, from a 30-well screen, 30 more experiments ===")
+    print(summarize(compare(seeds=range(8), n_iterations=30, n_start_wells=30,
+                            panel=SIX_NUTRIENT)))
+    print("\n=== Which nutrients the GP thinks matter, and when to believe it ===")
+    for n_wells in (30, 240):
+        ranking, agreement = relevance_ranking(SIX_NUTRIENT, n_wells)
+        print(f"  {n_wells:>3} wells: {' > '.join(ranking)}")
+        print(f"             screens agreeing on the top nutrient: {agreement:.0%}")
