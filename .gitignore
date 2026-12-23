@@ -3,11 +3,12 @@ __pycache__/
 .ipynb_checkpoints/
 .pytest_cache/
 
-# Personal editor, OS and Claude Code settings.
+# Personal editor, OS and Claude Code files.
 .idea/
 .vscode/
 .DS_Store
-.claude/settings.local.json
+.claude/
+CLAUDE.md
 
 # Project snapshots made for sharing; build artifacts, not source.
 cell_culture_optimizer-*.zip
