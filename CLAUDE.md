@@ -57,11 +57,11 @@ Conventions that follow from this:
 
 ```bash
 uv sync                              # environment
-uv run pytest -q -W ignore           # 92 tests, ~35s
+uv run pytest -q -W ignore           # 97 tests, ~60s
 uv run python -m src.generate_dataset  # regenerates data/experiments.csv byte-for-byte
 uv run python -m src.optimizer       # one sequential run, prints each pick
 uv run python -m src.batch           # the same budget as plates
-uv run python -m src.evaluation      # every README comparison, ~10 min
+uv run python -m src.evaluation      # every README comparison, ~18 min
 uv run python -m src.plot_search     # figures/search_paths.png
 ```
 
@@ -79,7 +79,7 @@ Everything is panel-driven; nothing assumes a dimension.
 | `src/acquisition.py` | Expected Improvement |
 | `src/search.py` | maximises EI via Sobol + Nelder-Mead, no enumeration |
 | `src/optimizer.py` | the sequential loop |
-| `src/batch.py` | plate selection (kriging believer / naive) |
+| `src/batch.py` | plate selection (naive / kriging believer / local penalisation) |
 | `src/evaluation.py` | the blind harness |
 
 Two non-obvious design points, both the result of a measurement:

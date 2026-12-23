@@ -125,6 +125,25 @@ PLATE_LAYOUTS = {
 # at 30, and the default is here so that running the harness reproduces it.
 BATCHING_SEEDS = range(30)
 
+# Finding 6 compares the three plate strategies with the whole budget on one
+# plate, which is where the choice of how far to spread has the most room to
+# matter. The sequential layout rides along as the ceiling the plate is paying
+# for, and `compare_batching` already carries `random` and `no_new_experiments`
+# through its callers -- see `compare` -- so the controls stay in view.
+STRATEGY_SEEDS = range(16)
+
+
+def strategy_layouts(budget):
+    """The whole budget on one plate, laid out by each strategy in turn."""
+    return {
+        f"{budget} rounds of 1": dict(batch_size=1, n_rounds=budget),
+        "1 plate, naive": dict(batch_size=budget, n_rounds=1, strategy="naive"),
+        "1 plate, penalised": dict(batch_size=budget, n_rounds=1,
+                                   strategy="penalised"),
+        "1 plate, believer": dict(batch_size=budget, n_rounds=1,
+                                  strategy="believer"),
+    }
+
 
 def compare_batching(seeds=BATCHING_SEEDS, n_start_wells=5, layouts=PLATE_LAYOUTS,
                      panel=TWO_NUTRIENT):
@@ -146,6 +165,41 @@ def compare_batching(seeds=BATCHING_SEEDS, n_start_wells=5, layouts=PLATE_LAYOUT
                          # it holds. This is the column the lab cares about:
                          # wells are cheap next to waiting.
                          "days": kwargs["n_rounds"] * 3})
+    return pd.DataFrame(rows)
+
+
+def plate_contents(panel, n_start_wells, size, seeds=STRATEGY_SEEDS,
+                   strategies=("naive", "penalised", "believer")):
+    """What is actually on a plate, rather than how far apart it is spread.
+
+    `spread` says how far the wells sit from each other and finding 4 reads the
+    believer's loss off it. Finding 6 is the case that breaks that reading:
+    local penalisation produced the tightest six-nutrient plate of the three
+    and still lost, so the plate had to be opened up and looked at.
+
+    Every column is read off wells that were run through `panel.measure`,
+    graded against the best the starting screen already found. Nothing here
+    sees the response surface -- "dead" means "grew badly", measured, not
+    "far from the optimum".
+    """
+    from src.batch import select_batch
+
+    rows = []
+    for seed in seeds:
+        start = starting_data(n_start_wells, seed=seed, panel=panel)
+        best_so_far = float(start.fold_change.max())
+        for strategy in strategies:
+            plate = select_batch(start, panel, size, strategy=strategy, seed=seed)
+            # A seed well away from the per-run and confirmation streams: these
+            # wells are a diagnostic, not part of anyone's budget.
+            rng = np.random.default_rng(seed + 50_000)
+            folds = np.array([panel.measure(x, rng) / 1000 for x in plate])
+            rows.append({"strategy": strategy, "seed": seed,
+                         "spread": spread(plate, panel),
+                         "plate_mean": folds.mean(),
+                         "plate_best": folds.max(),
+                         "below_half_screen": float((folds < 0.5 * best_so_far).mean()),
+                         "beat_screen": float((folds > best_so_far).mean())})
     return pd.DataFrame(rows)
 
 
@@ -196,6 +250,26 @@ if __name__ == "__main__":
     table["spread"] = per_layout.spread.mean().round(3)
     table["days"] = per_layout.days.first()
     print(table)
+
+    # Finding 6: believer, naive and local penalisation at one plate, on both
+    # panels, because finding 4 is the one result in this project that reversed
+    # when the panel changed.
+    for panel, n_start, budget, seeds in (
+            (TWO_NUTRIENT, 5, 10, BATCHING_SEEDS),
+            (SIX_NUTRIENT, 30, 30, STRATEGY_SEEDS)):
+        print(f"\n=== Plate strategies, {panel.name}: one plate of {budget} "
+              f"from {n_start} starting wells, {len(seeds)} seeds ===")
+        strat = compare_batching(seeds=seeds, n_start_wells=n_start,
+                                 layouts=strategy_layouts(budget), panel=panel)
+        table = summarize(strat, by="layout")
+        table["spread"] = strat.groupby("layout", sort=False).spread.mean().round(3)
+        print(table)
+
+    print("\n=== What is on a six-nutrient plate of 30, by strategy "
+          f"({len(STRATEGY_SEEDS)} seeds) ===")
+    contents = plate_contents(SIX_NUTRIENT, n_start_wells=30, size=30)
+    print(contents.groupby("strategy", sort=False)
+          .mean(numeric_only=True).drop(columns="seed").round(3))
 
     print("\n=== Six nutrients, from a 30-well screen, 30 more experiments ===")
     print(summarize(compare(seeds=range(8), n_iterations=30, n_start_wells=30,

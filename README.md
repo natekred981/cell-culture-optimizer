@@ -308,7 +308,9 @@ algorithm, and it is cheap to measure and easy to assume.
 The believer is still the default in `src/batch.py`, since it is level in two
 nutrients and that is the problem the module was written for. Whether to keep
 it there is a real open question, and finding 3's layouts are the way to ask it
-of any new panel.
+of any new panel. Finding 6 tried to settle it by fitting the spread to the
+panel instead of choosing one, and found that the spread was not the variable
+that mattered.
 
 ### Enumeration had to go, and that cost something
 
@@ -373,6 +375,113 @@ experiment with its own design, not a by-product of optimization. The
 `relevance_ranking` helper reports how often independent screens agree on the
 top nutrient, so the ranking arrives with the number that says whether to
 believe it.
+
+## Finding 6: the plate's spread was the wrong thing to blame
+
+Finding 4 explains the believer's six-nutrient loss by dead volume: it spreads
+wells into a box that is mostly barren, where naive top-k crowds them around
+the believed peak and stays where growth is. The obvious repair is to stop
+spreading by a fixed amount. Local penalisation
+([González et al., 2016](https://proceedings.mlr.press/v51/gonzalez16a.html))
+does that: instead of collapsing uncertainty, it damps the acquisition inside a
+ball around each chosen point, of radius
+
+    r_j = (M − μ(x_j)) / L
+
+with `L` the steepest slope on the fitted surface and `M` the best fold change
+believed so far. Both are read off the data — `L` from the largest gradient
+norm of the GP posterior mean over a Sobol cloud, in fractions of each
+nutrient's range — so the radius is estimated per panel rather than set.
+
+The formula adapts in exactly the two ways finding 4 asks for. A steep surface
+gives a large `L` and small radii, so wells pack together where growth falls
+away fast. And a pick already predicted near the top gets a *small* radius,
+since from there a short step leaves its own peak; the mediocre picks, which
+are the ones worth getting away from, are the ones excluded widely.
+
+**It works as designed and loses anyway.** One plate holding the whole budget,
+paired on identical starting wells:
+
+Two nutrients, one plate of 10 from 5 starting wells, 30 seeds:
+
+| strategy | mean | std | worst | plate spread |
+|---|---|---|---|---|
+| naive top-k | 11.598 | 1.160 | 6.916 | 0.220 |
+| local penalisation | 11.364 | 1.560 | 6.746 | 0.339 |
+| kriging believer | 11.368 | 1.726 | 4.079 | 0.434 |
+
+Six nutrients, one plate of 30 from a 30-well screen, 16 seeds:
+
+| strategy | mean | std | worst | plate spread |
+|---|---|---|---|---|
+| naive top-k | **7.260** | 2.228 | 2.648 | 0.295 |
+| local penalisation | 5.112 | 2.654 | 1.248 | 0.227 |
+| kriging believer | 4.524 | 2.722 | 1.058 | 0.554 |
+
+Two nutrients is a three-way tie, as comparisons on that panel usually are:
+penalisation runs −0.234 ± 0.295 against naive and wins 14 of 30 seeds, well
+inside two standard errors, and the believer sits at −0.231 ± 0.322. Six
+nutrients is a loss, not a non-result: −2.148 ± 0.945, winning 4 of 16. It
+beats the believer by about half a point, and that much is inside the noise.
+
+The controls say this is the method and not the plumbing. Adding a third
+strategy moved nothing: on the same 16 seeds the believer and naive rows came
+back at 4.524 and 7.260, and their paired difference at −2.736 ± 0.966 with
+naive winning 12 of 16, every figure identical to finding 4's. Random search
+(7.514) and recommending from the screen alone (6.100) bracket the plate
+strategies where that finding leaves them.
+
+### Why the diagnosis was wrong
+
+The radius did what it was supposed to. **Penalisation produced the tightest
+plate of the three in six nutrients — 0.227 against naive's 0.295 — and still
+lost by two fold change.** The mechanism fired, the spread contracted, the
+score did not follow. That is the useful part: it separates two things finding
+4 had bundled together.
+
+What is on the plates says where it goes wrong. Every number here is read off
+wells that were actually run:
+
+| six-nutrient plate of 30 | spread | mean well | best well | wells below ½ the screen's best | wells beating the screen |
+|---|---|---|---|---|---|
+| naive top-k | 0.295 | 4.163 | **8.364** | 36% | 17.1% |
+| local penalisation | 0.227 | 3.058 | 5.309 | 63% | 13.5% |
+| kriging believer | 0.554 | 1.612 | 5.608 | 89% | 2.9% |
+
+Penalisation gives the tightest plate and the second-deadest one. Nearly
+two-thirds of its wells grow below half of what the starting screen had
+already found, against a third of naive's, and its best well is no better than
+the believer's from a plate 2.4× wider. A tight cluster in the wrong place.
+
+The reason is that **a penalty controls how far a pick moves, never which way.**
+Pushing the acquisition down around each chosen point is the entire idea, so
+every pick after the first lands somewhere the model likes less than where it
+wanted to go; the radius only sets the size of the demotion. Naive top-k, which
+has no diversity mechanism at all, keeps all thirty wells at the top of the EI
+ranking and therefore on the ridge. In six nutrients the nutrient effects
+multiply, so a modest step off that ridge taken in several coordinates at once
+collapses growth — near in distance is not near in growth, and shrinking the
+radius does not fix a direction problem.
+
+So finding 4's conclusion survives and its explanation does not. The believer
+loses in six nutrients, but not because it spreads too far; it loses because
+any deliberate spreading pays in growth for diversity the recommendation never
+cashes in. Dead volume is what makes that exchange rate bad, and it is still
+worth measuring before choosing a plate strategy — but it predicts the cost of
+diversity, not the cost of a distance.
+
+**What would change this.** A diversity mechanism that moves along the ridge
+rather than away from it — penalising in the GP's own ARD-scaled metric, or
+constraining picks to a predicted-growth floor and diversifying only within it
+— is untested here and is not what was measured. The negative result is about
+the distance-based family, at this budget, on this surface.
+
+`src/batch.py` keeps all three strategies; `strategy="penalised"` is available
+and is not the default anywhere. Both tables in this finding come from
+`uv run python -m src.evaluation` — the scores from `compare_batching` over
+`strategy_layouts`, on both panels, and the plate contents from
+`plate_contents`, which exists because this finding needed a measurement that
+`spread` could not give.
 
 ## Quick start
 
@@ -553,13 +662,13 @@ src/model.py                  Gaussian process fit
 src/acquisition.py            Expected Improvement
 src/search.py                 maximising it without enumerating the space
 src/optimizer.py              the experiment-picking loop
-src/batch.py                  choosing a whole plate at once
+src/batch.py                  choosing a whole plate at once (three strategies)
 src/evaluation.py             EI vs random vs do-nothing, and plate layouts
 src/plot_search.py            draws figures/search_paths.png
 figures/search_paths.png      where each method spent its experiments
 tests/test_simulation.py      the surface and the lab interface
 tests/test_optimizer.py       the search space, incl. the finding-2 regression
-tests/test_batch.py           plate selection and the clustering it prevents
+tests/test_batch.py           plate selection, and what spreading costs
 tests/test_panel.py           panels, preparable doses, space-filling designs
 ```
 
@@ -588,8 +697,13 @@ It also checks that doses snap to the lattice the lab can prepare and that a
 Latin hypercube stratifies every nutrient.
 
 `tests/test_batch.py` pins the property a plate has to have: ten distinct wells,
-spread out rather than stacked on one maximum, and the believer's invented
-readings discarded rather than recorded as data.
+spread out rather than stacked on one maximum, and no strategy's invented
+readings recorded as data. For local penalisation it also pins the radius
+estimator against a plane whose slope is known, since the argument for that
+strategy is that its radius comes from the surface rather than from a constant
+somebody chose, and asserts the *ordering* of the three strategies' spreads on
+each panel rather than any score — finding 6 is the reason to distrust scores
+as the thing to assert.
 
 Throughout, the optimum is located by scanning the surface rather than
 hardcoded, so the tests survive a retuned surface and don't restate the answer
@@ -603,12 +717,12 @@ the optimizer is searching for.
   GP's own noise estimate is sitting right there.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
-- Settle the batch strategy per panel rather than choosing one up front.
-  Finding 4 has the kriging believer losing badly in six nutrients because it
-  spreads wells into dead space, while finding 3 has it level in two. Local
-  penalisation with a radius fitted to the data would spread a plate only as
-  far as the live region extends, which is the thing that actually differs
-  between the two panels.
+- Diversify along the ridge rather than away from it. Finding 6 fitted the
+  penalisation radius to the data, got the tightest six-nutrient plate of the
+  three strategies, and still lost to naive top-k by 2.1 fold change, because a
+  distance penalty sets how far a pick moves and not which way. Penalising in
+  the GP's own ARD-scaled metric, or holding picks above a predicted-growth
+  floor and diversifying only inside it, are the untested versions.
 - Seed the first plate by space-filling rather than by EI. Nothing can be
   believed about a surface fitted to five wells, which is exactly when one-round
   batching fails worst.

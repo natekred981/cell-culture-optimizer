@@ -9,7 +9,8 @@ maximum. These tests pin the difference between that and the kriging believer.
 import numpy as np
 import pytest
 
-from src.batch import run_batch_optimization, select_batch
+from src.batch import (lipschitz_constant, run_batch_optimization,
+                       select_batch)
 from src.evaluation import spread, starting_data
 from src.optimizer import run_optimization
 from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
@@ -31,9 +32,9 @@ def test_every_well_sits_inside_the_assay_range(panel):
     assert (plate <= panel.bounds[:, 1]).all()
 
 
-@pytest.mark.parametrize("strategy", ["believer", "naive"])
+@pytest.mark.parametrize("strategy", ["believer", "naive", "penalised"])
 def test_every_well_is_a_dose_the_lab_can_prepare(start, strategy):
-    """Both strategies, not just the default.
+    """Every strategy, not just the default.
 
     The naive branch used to return raw Sobol points while the believer went
     through `maximise`, which snaps. That made every believer-vs-naive number
@@ -41,6 +42,59 @@ def test_every_well_is_a_dose_the_lab_can_prepare(start, strategy):
     """
     plate = select_batch(start, TWO_NUTRIENT, 6, strategy=strategy)
     assert plate == pytest.approx(TWO_NUTRIENT.preparable(plate))
+
+
+def test_the_fitted_radius_is_a_length_not_a_setting():
+    """`lipschitz_constant` has to return the slope it is given.
+
+    The whole argument for local penalisation is that its radius comes from
+    the surface rather than from a constant somebody chose, so the estimator
+    is worth pinning on a function whose slope is known. A plane rising by
+    `rise` across the full range of each of d nutrients has gradient norm
+    rise * sqrt(d) in the fraction-of-range units the penalty works in.
+    """
+    rise = 3.0
+
+    def plane(X):
+        span = TWO_NUTRIENT.bounds[:, 1] - TWO_NUTRIENT.bounds[:, 0]
+        unit = (np.atleast_2d(X) - TWO_NUTRIENT.bounds[:, 0]) / span
+        return rise * unit.sum(axis=1)
+
+    L = lipschitz_constant(plane, TWO_NUTRIENT, seed=0)
+    assert L == pytest.approx(rise * np.sqrt(TWO_NUTRIENT.dim), rel=1e-3)
+
+
+def test_a_flat_surface_does_not_give_an_infinite_radius():
+    """r = (M - mu) / L divides by the slope, so L = 0 would blow it up.
+
+    A GP fitted to wells that all read the same is flat, which is a thing that
+    happens on the first plate of a screen, not a pathological input.
+    """
+    assert lipschitz_constant(lambda X: np.zeros(len(np.atleast_2d(X))),
+                              TWO_NUTRIENT, seed=0) > 0
+
+
+def test_penalisation_spreads_a_plate_by_panel_not_by_strategy():
+    """The claim finding 6 tests, as geometry rather than as a score.
+
+    The believer's spreading comes from the kernel length scale and is wide on
+    both panels. A radius read off the fitted surface should instead track how
+    far the live region extends: wider than naive top-k where the box is
+    mostly live, and tighter than the believer where it is mostly dead. Only
+    the ordering is asserted; the gaps are the evaluation harness's business.
+    """
+    two = starting_data(5, seed=0, panel=TWO_NUTRIENT)
+    six = starting_data(30, seed=0, panel=SIX_NUTRIENT)
+
+    def spreads(df, panel, size):
+        return {s: spread(select_batch(df, panel, size, strategy=s), panel)
+                for s in ("believer", "naive", "penalised")}
+
+    in_two = spreads(two, TWO_NUTRIENT, 10)
+    in_six = spreads(six, SIX_NUTRIENT, 30)
+
+    assert in_two["naive"] < in_two["penalised"] < in_two["believer"]
+    assert in_six["penalised"] < in_six["believer"]
 
 
 def test_a_plate_does_not_re_test_one_well(start):
@@ -89,9 +143,15 @@ def test_an_unknown_strategy_is_refused(start):
         select_batch(start, TWO_NUTRIENT, 3, strategy="wishful")
 
 
-def test_the_invented_readings_are_never_recorded(start):
-    """The believer's lies exist only while the plate is laid out."""
-    df, _ = run_batch_optimization(start, batch_size=10, n_rounds=1, seed=0)
+@pytest.mark.parametrize("strategy", ["believer", "penalised"])
+def test_the_invented_readings_are_never_recorded(start, strategy):
+    """The believer's lies exist only while the plate is laid out.
+
+    Local penalisation should not be inventing readings at all -- it damps the
+    acquisition instead -- so this is the test that says so.
+    """
+    df, _ = run_batch_optimization(start, batch_size=10, n_rounds=1, seed=0,
+                                   strategy=strategy)
     assert len(df) == len(start) + 10
     assert not df.well_id.str.startswith("P").any(), "a pending well was kept"
 
