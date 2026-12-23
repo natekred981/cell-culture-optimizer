@@ -26,6 +26,12 @@ The ML side must not know the answer the experiment side holds. Concretely:
 If a change would make the evaluation able to see the answer, don't make it.
 Ask instead.
 
+**Price is not an exception to this.** `Panel.cost` is exact and known before
+any well is run, which is why the cost ceiling in finding 7 constrains the
+search directly instead of modelling feasibility. Knowing what a formulation
+costs says nothing about how well it grows, so it is not a leak -- but a
+*cost* that was read off the simulator would be.
+
 ## Measure; don't assume. Then re-measure.
 
 Every number in the README came from a run. The expensive lesson of this project
@@ -57,11 +63,11 @@ Conventions that follow from this:
 
 ```bash
 uv sync                              # environment
-uv run pytest -q -W ignore           # 97 tests, ~60s
+uv run pytest -q -W ignore           # 110 tests, ~65s
 uv run python -m src.generate_dataset  # regenerates data/experiments.csv byte-for-byte
 uv run python -m src.optimizer       # one sequential run, prints each pick
 uv run python -m src.batch           # the same budget as plates
-uv run python -m src.evaluation      # every README comparison, ~18 min
+uv run python -m src.evaluation      # every README comparison, ~26 min
 uv run python -m src.plot_search     # figures/search_paths.png
 ```
 
@@ -74,7 +80,7 @@ Everything is panel-driven; nothing assumes a dimension.
 | file | role |
 |---|---|
 | `src/simulation.py` | the truth: six dose-response curves, two interactions |
-| `src/panel.py` | what the lab can dose — nutrients, ranges, pipetting steps; `measure` is the only noisy door to the biology |
+| `src/panel.py` | what the lab can dose — nutrients, ranges, pipetting steps, prices; `measure` is the only noisy door to the biology |
 | `src/model.py` | GP fit (Matérn ν=2.5, ARD, WhiteKernel) |
 | `src/acquisition.py` | Expected Improvement |
 | `src/search.py` | maximises EI via Sobol + Nelder-Mead, no enumeration |

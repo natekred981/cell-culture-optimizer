@@ -16,7 +16,8 @@ import pandas as pd
 
 from src.batch import run_batch_optimization
 from src.model import DATA, fit_gp, length_scales
-from src.optimizer import recommend, run_optimization
+from src.optimizer import (recommend, run_budgeted_optimization,
+                           run_cost_optimization, run_optimization)
 from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
 
 CONFIRM_WELLS = 30
@@ -51,6 +52,33 @@ def run_random_search(df, n_iterations=10, seed=0, panel=TWO_NUTRIENT, verbose=F
             print(f"iter {i + 1:2d}: fold change {fold:.3f}")
 
     return df, recommend(df, panel, seed=seed)
+
+
+def run_budgeted_random(df, n_iterations=10, seed=0, panel=TWO_NUTRIENT,
+                        budget=None, verbose=False):
+    """The control for a cost ceiling: random wells the budget would allow.
+
+    A constrained search compared against unconstrained random search is not
+    a comparison, it is a handicap. This draws from the same feasible set the
+    budgeted optimizer searches, by rejection, so the arms differ only in how
+    they choose within it.
+    """
+    rng = np.random.default_rng(seed)
+    df = df.copy()
+    lo, hi = panel.bounds[:, 0], panel.bounds[:, 1]
+
+    for i in range(n_iterations):
+        for _ in range(10_000):
+            x = panel.preparable(rng.uniform(lo, hi).reshape(1, -1))
+            if budget is None or panel.affordable(x, budget)[0]:
+                break
+        else:
+            raise ValueError(f"could not draw a formulation under ${budget}")
+        fold = panel.record(df, x[0], rng)
+        if verbose:
+            print(f"iter {i + 1:2d}: fold change {fold:.3f}")
+
+    return df, recommend(df, panel, seed=seed, budget=budget)
 
 
 def starting_data(n_wells=None, seed=0, panel=TWO_NUTRIENT):
@@ -203,6 +231,61 @@ def plate_contents(panel, n_start_wells, size, seeds=STRATEGY_SEEDS,
     return pd.DataFrame(rows)
 
 
+# The ceilings finding 7 quotes. $15 is below what any formulation needs to
+# grow anything, $50 is near what the unconstrained search spends anyway, and
+# $30 is between them; the point of three is that the answer changes sign
+# across them rather than any one being the right budget.
+CEILINGS = (15.0, 30.0, 50.0)
+
+
+def compare_cost_objectives(panel=SIX_NUTRIENT, n_start_wells=30, budget=30,
+                            seeds=STRATEGY_SEEDS, ceilings=CEILINGS):
+    """Two ways to account for the price of a medium, against the controls.
+
+    `cost_aware` maximises growth per dollar directly. The `<=$B` arms ignore
+    price in the objective and let it decide only which formulations may be
+    scored. Every arm is graded on both numbers, because each wins its own by
+    construction and the comparison worth reading is across metrics.
+
+    Every ceiling carries its own random control drawn from the same feasible
+    set: a constrained arm read against an unconstrained baseline is a
+    handicap, not a comparison.
+    """
+    rows = []
+
+    def grade(method, seed, x):
+        fold = confirm(x, panel)
+        price = float(panel.cost(x.reshape(1, -1))[0])
+        return {"method": method, "seed": seed, "confirmed_fold": fold,
+                "price": price, "value": (fold - 1.0) / price}
+
+    for seed in seeds:
+        start = starting_data(n_start_wells, seed=seed, panel=panel)
+        rows.append(grade("no_new_experiments", seed,
+                          recommend(start, panel, seed=seed)))
+
+        _, x = run_optimization(start, n_iterations=budget, seed=seed,
+                                panel=panel, verbose=False)
+        rows.append(grade("bayesian (no ceiling)", seed, x))
+
+        _, x = run_cost_optimization(start, n_iterations=budget, seed=seed,
+                                     panel=panel, verbose=False)
+        rows.append(grade("cost_aware (ratio)", seed, x))
+
+        for cap in ceilings:
+            rows.append(grade(f"screen only <=${cap:.0f}", seed,
+                              recommend(start, panel, seed=seed, budget=cap)))
+            _, x = run_budgeted_optimization(start, n_iterations=budget,
+                                             seed=seed, panel=panel,
+                                             budget=cap, verbose=False)
+            rows.append(grade(f"bayesian <=${cap:.0f}", seed, x))
+            _, x = run_budgeted_random(start, n_iterations=budget, seed=seed,
+                                       panel=panel, budget=cap)
+            rows.append(grade(f"random <=${cap:.0f}", seed, x))
+
+    return pd.DataFrame(rows)
+
+
 def summarize(results, by="method"):
     return (results.groupby(by, sort=False)
             .agg(confirmed_mean=("confirmed_fold", "mean"),
@@ -270,6 +353,14 @@ if __name__ == "__main__":
     contents = plate_contents(SIX_NUTRIENT, n_start_wells=30, size=30)
     print(contents.groupby("strategy", sort=False)
           .mean(numeric_only=True).drop(columns="seed").round(3))
+
+    print("\n=== Costing the medium: six nutrients, 30-well screen, "
+          f"30 experiments, {len(STRATEGY_SEEDS)} seeds ===")
+    costed = compare_cost_objectives()
+    print(costed.groupby("method", sort=False)
+          .agg(fold=("confirmed_fold", "mean"), std=("confirmed_fold", "std"),
+               worst=("confirmed_fold", "min"), price=("price", "mean"),
+               value=("value", "mean")).round(3))
 
     print("\n=== Six nutrients, from a 30-well screen, 30 more experiments ===")
     print(summarize(compare(seeds=range(8), n_iterations=30, n_start_wells=30,

@@ -15,7 +15,10 @@ The interesting part isn't the model — a GP with Expected Improvement is
 textbook. It's what the evaluation harness found once the optimizer was
 measured against controls instead of assumed to work: two bugs that raised no
 error and looked fine in a plot, then what happens when a lab runs wells in
-parallel, and what changes when the problem stops being two-dimensional.
+parallel, what changes when the problem stops being two-dimensional, and what
+happens when the objective stops being growth and starts being growth per
+dollar — which is the question anyone paying for the medium is actually
+asking, and the one where the obvious formulation fails hardest.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -483,6 +486,119 @@ and is not the default anywhere. Both tables in this finding come from
 `plate_contents`, which exists because this finding needed a measurement that
 `spread` could not give.
 
+## Finding 7: the best way to optimise a ratio is not to optimise the ratio
+
+Everything above maximises growth, which is not what a medium is chosen for.
+Media dominates the cost of making cells, and recombinant proteins dominate
+media, so the question a process group actually asks is how much growth a
+litre buys. `Panel` now carries a price per nutrient and `Panel.cost` turns a
+formulation into dollars per litre — exactly, before anything is run, because
+cost is arithmetic and only the biology is uncertain.
+
+The prices are order-of-magnitude stand-ins the way the response surface is,
+set so the *shape* matches the thing the literature argues about least: at the
+top of the six-nutrient box, transferrin is about $60 of a $107 litre, FGF2
+$30, insulin $12, and glucose, glutamine and selenium together under five
+cents, over a $5 basal floor. Two nutrients spans $5.00 to $5.03 — a 0.6%
+range, so costing that panel is arithmetic with nothing to decide. Measured
+rather than assumed: cost-aware search there runs +0.015 ± 0.095 fold change
+against the plain loop over 30 seeds, winning 16. A null, as it should be.
+
+**The obvious metric is wrong twice, and the first way is easy.** Fold change
+counts the cells you seeded as output, so `fold / cost` scores a medium
+nothing grew in at one over the basal price. The first version of this
+recommended an empty $5.01 litre at a fold change of 1.026. What is being
+bought is the increase, so value is `(fold − 1) / cost`.
+
+### The second way is not easy, and it is the finding
+
+Fixing the numerator does not save it. Six nutrients, 30-well screen, 30
+experiments, 16 seeds:
+
+| method | fold | std | $/L | growth per $ |
+|---|---|---|---|---|
+| bayesian (growth only) | **9.395** | 2.051 | 50.01 | 0.175 |
+| random | 7.514 | 1.772 | 54.81 | 0.129 |
+| no new experiments | 6.100 | 2.164 | 60.67 | 0.090 |
+| cost-aware (maximises value) | 1.941 | 1.640 | 23.75 | **0.032** |
+
+The cost-aware search loses on its own metric, −0.142 ± 0.021 paired against
+plain EI, winning 1 seed of 16. Not a trade of growth for thrift — a failure.
+Recommending by value from the screen alone collapses the same way (fold
+1.018), so it is the objective and not the loop.
+
+What the model believes at the point it recommends, against what the wells
+then say:
+
+| seed | screen mean fold | GP at its pick | measured there | $/L |
+|---|---|---|---|---|
+| 0 | 2.283 | 3.696 | 1.023 | 6.52 |
+| 1 | 2.697 | **8.493** | 1.005 | 5.02 |
+| 2 | 2.352 | 5.828 | 1.005 | 5.01 |
+| 5 | 2.560 | 4.498 | 1.031 | 6.03 |
+
+Every pick is in the cheap corner and nothing grows in any of them. A 30-well
+screen constrains almost nothing in six dimensions, so the posterior mean out
+there reverts toward the screen average of about 2.5 — and dividing that by $5
+instead of $50 multiplies the error by ten. Seed 1 believes 1.49 growth per
+dollar where the true best is near 0.22: a sevenfold illusion, not a near miss.
+
+**A ratio objective puts the model's least-constrained region in the
+denominator.** Cheap formulations are under-explored precisely because they
+are uninteresting, and EI cannot rescue it, because the error is in the mean
+and the whole cheap region looks good at once. Plain EI never meets this,
+since an additive error stays additive.
+
+### A ceiling instead of a ratio
+
+So let price decide which formulations may be *scored* and keep it out of the
+objective entirely: maximise growth subject to cost ≤ B. Unlike the
+constrained Bayesian optimization in the textbooks there is no second
+surrogate and no feasibility probability, because the price list is on the
+bench — the constraint is exact, so it can simply be the search space. Model
+error stays additive. Same 16 seeds:
+
+| ceiling | fold | std | worst | $/L | growth per $ |
+|---|---|---|---|---|---|
+| none | 9.395 | 2.051 | 3.063 | 50.01 | 0.175 |
+| ≤ $50 | 8.851 | 2.514 | 3.041 | 43.12 | 0.181 |
+| ≤ $50, random | 6.644 | 1.989 | 2.116 | 44.02 | 0.131 |
+| ≤ $30 | 6.216 | 3.278 | 1.798 | 27.18 | **0.188** |
+| ≤ $30, random | 4.430 | 2.665 | 0.998 | 28.26 | 0.126 |
+| ≤ $15 | 1.341 | 0.407 | 0.998 | 13.22 | 0.024 |
+| ≤ $15, random | 1.599 | 0.603 | 0.998 | 14.28 | 0.041 |
+
+Every ceiling has its own random control drawn from the same feasible set; a
+constrained arm read against an unconstrained baseline would be a handicap
+rather than a comparison.
+
+**At $50 the ceiling is nearly free.** It gives up 0.544 ± 0.778 fold change
+against no ceiling — inside two standard errors, so not a measurable loss —
+for a 14% cheaper medium, and it still beats budgeted random by 2.207 ± 0.663
+over 13 of 16 seeds.
+
+**At $30 it buys the best value in the project, 0.188 per dollar, and the
+unconstrained growth search is not close at 0.175.** Against the search that
+optimises value directly it is +0.156 ± 0.026, winning 15 of 16 seeds: about
+six times better on the ratio, from the method that refuses to optimise it.
+That is the finding. Constrain the thing you know exactly; model the thing you
+don't; never divide one by the other.
+
+**At $15 there is nothing to find.** No formulation under that ceiling grows
+anything (every arm sits near fold 1.0), and Bayesian optimization loses to
+random by 0.258 ± 0.190 — inside two standard errors, so a non-result, but
+there is plainly no advantage to be had. A budget below what the biology needs
+turns a search problem into an empty one, and the optimizer has no way to say
+so except by failing. Worth knowing before reading a frontier: the gap over
+random is also a non-result at $30 (+1.786 ± 1.132, 9 of 16), so only the $50
+ceiling shows the advantage clearly.
+
+The honest caveat is that the ceilings are only meaningful against this price
+table, which is illustrative. What should survive a different one is the
+shape: a ratio breaks where the denominator is small and the model is weak, a
+constraint does not, and the budget that maximises value is interior rather
+than at either end.
+
 ## Quick start
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -657,7 +773,7 @@ data/experiments.csv          starting dataset (generated, committed)
 notebooks/exploration.ipynb   response curves and a fold-change heatmap
 src/simulation.py             ground-truth response surface
 src/generate_dataset.py       noisy lab interface + starting grid
-src/panel.py                  what the lab can dose: nutrients, ranges, steps
+src/panel.py                  what the lab can dose: nutrients, ranges, steps, prices
 src/model.py                  Gaussian process fit
 src/acquisition.py            Expected Improvement
 src/search.py                 maximising it without enumerating the space
@@ -670,6 +786,7 @@ tests/test_simulation.py      the surface and the lab interface
 tests/test_optimizer.py       the search space, incl. the finding-2 regression
 tests/test_batch.py           plate selection, and what spreading costs
 tests/test_panel.py           panels, preparable doses, space-filling designs
+tests/test_cost.py            prices, the value metric, and the cost ceiling
 ```
 
 `src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
@@ -726,6 +843,13 @@ the optimizer is searching for.
 - Seed the first plate by space-filling rather than by EI. Nothing can be
   believed about a surface fitted to five wells, which is exactly when one-round
   batching fails worst.
+- Sweep the ceiling finely enough to draw the growth-versus-cost frontier as
+  a curve rather than three points. Finding 7 shows the best value is interior
+  — better at $30 than at $50 or unconstrained — but three ceilings cannot say
+  where the knee is, and that is the number a process group would want.
+- Re-measure finding 7 against a different price table. Its conclusions should
+  depend on the shape of the prices and not their digits, and nothing here has
+  checked that.
 - Push past six nutrients. Nothing in the pipeline assumes a dimension now, and
   real media have tens of components; the open question is where the GP itself
   gives out and something sparser is needed.

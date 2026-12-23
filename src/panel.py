@@ -20,6 +20,21 @@ from src.simulation import simulation_formula
 INITIAL_CELLS = 1000
 NOISE_CV = 0.05
 
+# What a litre of medium costs before any of the panel's nutrients go in:
+# basal salts, buffer, amino acids, vitamins. Nothing the search can touch, so
+# it sets the floor that growth has to earn back.
+BASAL_COST = 5.0
+
+# Prices are order-of-magnitude stand-ins, the way the response surface is.
+# They are set so the *shape* matches what the cultivated-meat literature
+# agrees on and argues about least: recombinant proteins dominate the bill and
+# the sugars and salts are rounding errors. At the top of the six-nutrient box
+# transferrin is ~$60 of a ~$107 litre, FGF2 ~$30, insulin ~$12, and glucose,
+# glutamine and selenium together under five cents.
+#
+# Treat conclusions that depend on the third significant figure of any of
+# these as conclusions about this table, not about media.
+
 
 @dataclass(frozen=True)
 class Nutrient:
@@ -29,12 +44,18 @@ class Nutrient:
     `step` is the finest increment the assay can actually prepare. It is a
     property of pipettes and stock concentrations, not of the search, but it
     bounds the search too: there is no point proposing a dose nobody can make.
+
+    `price` is what one unit of this nutrient costs in one litre of medium, in
+    the nutrient's own units -- dollars per mM for a sugar, dollars per ug/mL
+    for a protein. It is known before any well is run, which is the whole
+    point: cost is arithmetic, not biology, and nothing has to learn it.
     """
     name: str
     low: float
     high: float
     label: str  # for plots and tables
     step: float
+    price: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -62,6 +83,33 @@ class Panel:
     @property
     def steps(self):
         return np.array([n.step for n in self.nutrients], dtype=float)
+
+    @property
+    def prices(self):
+        return np.array([n.price for n in self.nutrients], dtype=float)
+
+    def cost(self, X, basal=None):
+        """Dollars to make one litre of each formulation in X.
+
+        Exact, known before anything is run, and the reason the cost-aware
+        search does not need a second model: only the biology is uncertain.
+        `basal` is everything the formulation does not vary -- salts, buffer,
+        amino acids, the plastic -- which sets a floor nobody can optimise
+        away and so decides how much growth is worth paying for.
+        """
+        basal = BASAL_COST if basal is None else basal
+        return basal + np.atleast_2d(X) @ self.prices
+
+    def affordable(self, X, budget):
+        """Which formulations in X can be made for `budget` dollars a litre.
+
+        Exact, not estimated. This is what separates a cost ceiling from the
+        constrained Bayesian optimization in the textbooks: there the
+        constraint is unknown and gets a surrogate of its own, with all the
+        feasibility-probability machinery that implies. Here the price list is
+        on the bench, so the feasible set can simply be the search space.
+        """
+        return self.cost(X) <= budget
 
     def clip(self, X):
         lo, hi = self.bounds[:, 0], self.bounds[:, 1]
@@ -132,18 +180,18 @@ class Panel:
 # The original problem. Bounds are the levels the committed 5 x 4 design uses,
 # so results from data/experiments.csv and from this panel are comparable.
 TWO_NUTRIENT = Panel("2 nutrients", (
-    Nutrient("glucose_mM", 2.0, 35.0, "glucose (mM)", 0.25),
-    Nutrient("glutamine_mM", 0.5, 7.5, "glutamine (mM)", 0.05),
+    Nutrient("glucose_mM", 2.0, 35.0, "glucose (mM)", 0.25, price=0.0001),
+    Nutrient("glutamine_mM", 0.5, 7.5, "glutamine (mM)", 0.05, price=0.004),
 ))
 
 # A serum-free formulation: the two carbon/nitrogen sources plus the ITS
 # supplement (insulin, transferrin, selenium) and the myoblast mitogen FGF2.
 # Every range brackets its optimum with plenty of room either side.
 SIX_NUTRIENT = Panel("6 nutrients", TWO_NUTRIENT.nutrients + (
-    Nutrient("insulin_ug_mL", 0.0, 40.0, "insulin (ug/mL)", 0.25),
-    Nutrient("transferrin_ug_mL", 0.0, 30.0, "transferrin (ug/mL)", 0.25),
-    Nutrient("selenium_nM", 0.0, 150.0, "selenium (nM)", 1.0),
-    Nutrient("fgf2_ng_mL", 0.0, 60.0, "FGF2 (ng/mL)", 0.5),
+    Nutrient("insulin_ug_mL", 0.0, 40.0, "insulin (ug/mL)", 0.25, price=0.30),
+    Nutrient("transferrin_ug_mL", 0.0, 30.0, "transferrin (ug/mL)", 0.25, price=2.00),
+    Nutrient("selenium_nM", 0.0, 150.0, "selenium (nM)", 1.0, price=1e-7),
+    Nutrient("fgf2_ng_mL", 0.0, 60.0, "FGF2 (ng/mL)", 0.5, price=0.50),
 ))
 
 PANELS = {p.name: p for p in (TWO_NUTRIENT, SIX_NUTRIENT)}

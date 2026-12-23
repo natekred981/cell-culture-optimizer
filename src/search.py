@@ -21,17 +21,30 @@ POLISH_FROM = 6     # how many of the best to refine locally
 
 
 def maximise(objective, panel, n_candidates=CANDIDATES, n_polish=POLISH_FROM,
-             seed=0, exclude=None, exclude_radius=0.0):
+             seed=0, exclude=None, exclude_radius=0.0, feasible=None):
     """Find x in the panel's box maximising `objective`, a function of (n, d).
 
     `exclude` is a set of points to stay away from, in the panel's own units,
     used when laying out a plate so two wells don't land on each other.
+
+    `feasible` is a predicate on prepared points returning a boolean mask, used
+    for a constraint that is known exactly rather than modelled -- a cost
+    ceiling. It is applied to doses as they would be *made*, since a
+    formulation that only comes in under budget before snapping is one the lab
+    cannot buy, and it is enforced during the polish as well as the scan: on a
+    budget the best formulation usually sits against the ceiling, so a search
+    that only filtered its starting cloud would walk straight through it.
     """
     X = panel.preparable(panel.sobol(n_candidates, seed=seed))
     if exclude is not None and len(exclude) and exclude_radius > 0:
         X = _drop_near(X, np.atleast_2d(exclude), panel, exclude_radius)
         if len(X) == 0:                       # everything was too close
             X = panel.sobol(n_candidates, seed=seed + 1)
+    if feasible is not None:
+        X = X[np.asarray(feasible(X), dtype=bool)]
+        if len(X) == 0:
+            raise ValueError("no candidate in the panel's box is feasible; "
+                             "the constraint leaves nothing to search")
 
     scores = objective(X)
     best = np.argsort(scores)[::-1][:n_polish]
@@ -41,7 +54,10 @@ def maximise(objective, panel, n_candidates=CANDIDATES, n_polish=POLISH_FROM,
 
     def on_lattice(z):
         """Score a point as it would actually be prepared, not as proposed."""
-        return -float(objective(panel.preparable(z.reshape(1, -1)))[0])
+        prepared = panel.preparable(z.reshape(1, -1))
+        if feasible is not None and not bool(np.asarray(feasible(prepared))[0]):
+            return np.inf      # minimised, so this is "never go here"
+        return -float(objective(prepared)[0])
 
     for i in best:
         # Nelder-Mead: the GP's posterior is smooth but the acquisition built on

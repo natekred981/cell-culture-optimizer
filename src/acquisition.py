@@ -1,7 +1,13 @@
 import numpy as np
 from scipy.stats import norm
 
-def expected_improvement(mu, sigma, f_best, xi=1.5):
+# The margin a candidate must clear, in fold change, because that is the unit
+# the assay's noise is in. Named so the cost-aware search can rescale it
+# rather than re-guess it; see finding 1 for what setting it badly costs.
+XI = 1.5
+
+
+def expected_improvement(mu, sigma, f_best, xi=XI):
     """How much a new experiment is expected to beat f_best.
 
     mu, sigma: GP mean and std (arrays).
