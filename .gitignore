@@ -1,3 +1,6 @@
 .venv/
 __pycache__/
 .ipynb_checkpoints/
+
+# Project snapshots made for sharing; build artifacts, not source.
+cell_culture_optimizer-*.zip
