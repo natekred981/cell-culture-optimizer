@@ -671,6 +671,12 @@ one-nutrient problems:
 defaulting to their own optima, so the original glucose × glutamine surface is
 exactly a slice through this one and every result above still holds.
 
+The surface is synthetic: the nutrients and the mechanisms come from
+serum-free media practice, but no curve was fitted to data and nothing here is
+a claim about chicken cells. [`docs/simulation.md`](docs/simulation.md) sets out
+what is assumed, what is borrowed from the literature, what was measured by
+probing the code, and which conclusions the surface cannot support.
+
 **2. The panel and the lab interface (`src/panel.py`).** A `Panel` is what the
 lab can put in a well: the nutrients, their units, the range it can prepare,
 and the finest increment it can pipette. `TWO_NUTRIENT` is the original
@@ -778,6 +784,7 @@ is exactly when anyone would reach for it.
 ## Project layout
 
 ```
+docs/simulation.md            what the simulator assumes, and its limits
 data/experiments.csv          starting dataset (generated, committed)
 notebooks/exploration.ipynb   response curves and a fold-change heatmap
 src/simulation.py             ground-truth response surface
