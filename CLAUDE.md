@@ -115,9 +115,9 @@ Two non-obvious design points, both the result of a measurement:
 
 ## Known loose ends
 
-- `src/experiment.py`, `backend/main.py`, `Dockerfile`, `requirements.txt` are
-  empty scaffold from the project's first day. `requirements.txt` now contradicts
-  `pyproject.toml`. Left deliberately; delete only if asked.
+- `requirements.txt` is exported from `uv.lock` for people without uv. Nothing
+  keeps it in step: re-export it (command in the README) after changing
+  dependencies.
 - `notebooks/exploration.ipynb` is from the earliest stage and imports nothing
   from `src`. It runs, but shows none of the current work.
 - `README.md` "Next" lists the open questions worth picking up.

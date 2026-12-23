@@ -607,6 +607,15 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
 uv sync
 ```
 
+Without uv, the same pinned versions install into an ordinary virtual
+environment; drop the `uv run` prefix from the commands below once it is active:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
 ```bash
 uv run python -m src.generate_dataset
 ```
@@ -789,9 +798,13 @@ tests/test_panel.py           panels, preparable doses, space-filling designs
 tests/test_cost.py            prices, the value metric, and the cost ceiling
 ```
 
-`src/experiment.py`, `backend/`, `frontend/`, `Dockerfile` and
-`requirements.txt` are empty placeholders from the initial scaffold and are not
-used. Dependencies live in `pyproject.toml`.
+Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`.
+`requirements.txt` is exported from that lock for anyone not using uv; don't
+edit it by hand, re-export it:
+
+```bash
+uv export --locked --no-hashes --no-annotate --format requirements-txt -o requirements.txt
+```
 
 ## Tests
 

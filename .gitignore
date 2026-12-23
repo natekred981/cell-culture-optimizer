@@ -1,6 +1,13 @@
 .venv/
 __pycache__/
 .ipynb_checkpoints/
+.pytest_cache/
+
+# Personal editor, OS and Claude Code settings.
+.idea/
+.vscode/
+.DS_Store
+.claude/settings.local.json
 
 # Project snapshots made for sharing; build artifacts, not source.
 cell_culture_optimizer-*.zip
