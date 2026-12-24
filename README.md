@@ -1055,53 +1055,131 @@ fifteen. The number worth tuning is the budget, and upward.
 
 ## Quick start
 
-Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
+Everything is Python 3.12 and five libraries. There is no service to configure,
+no API key, no data to download: the simulator stands in for the lab, and the
+one dataset the project needs is committed.
+
+### Install
 
 ```bash
-uv sync
+git clone https://github.com/natekred981/cell-culture-optimizer.git
 ```
-
-Without uv, the same pinned versions install into an ordinary virtual
-environment; drop the `uv run` prefix from the commands below once it is active:
 
 ```bash
-python3.12 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
+cd cell-culture-optimizer && uv sync
 ```
+
+That is the whole setup with [uv](https://docs.astral.sh/uv/) — it reads
+`.python-version` and `uv.lock` and builds the environment from the exact
+pinned versions. Without uv, the same pins install into an ordinary virtual
+environment; activate it and drop the `uv run` prefix from every command below:
+
+```bash
+python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements.txt
+```
+
+### Run the simulation
+
+The simulator is a function: hand it a formulation, it returns a noisy cell
+count 72 hours later. `Panel.measure` is the only door to it, and it is what
+every well in the project goes through.
+
+```bash
+uv run python -c "import numpy as np; from src.panel import SIX_NUTRIENT as p; print(p.measure([10.0, 2.0, 5.0, 3.0, 50.0, 10.0], np.random.default_rng(0)), 'cells'); print('\$%.2f per litre' % p.cost(np.array([[10.0, 2.0, 5.0, 3.0, 50.0, 10.0]]))[0])"
+```
+
+That doses glucose 10 mM, glutamine 2 mM, insulin 5 µg/mL, transferrin
+3 µg/mL, selenium 50 nM and FGF2 10 ng/mL — a mediocre formulation, nowhere
+near the best — and prints `2747 cells` and `$17.51 per litre`. Seed it
+differently and the count moves by about 5%, which is the assay noise.
+
+To regenerate the committed starting dataset:
 
 ```bash
 uv run python -m src.generate_dataset
 ```
 
+It rewrites `data/experiments.csv` **byte for byte**, so a clean `git status`
+afterwards is the check that the simulator has not drifted. The file is
+committed, so this is only needed after changing `src/simulation.py`.
+
+### Run the optimizer
+
+One sequential run: fit the GP, maximise Expected Improvement, run that well,
+refit, ten times over, then recommend.
+
 ```bash
 uv run python -m src.optimizer
 ```
+
+It prints the formulation it chose at each iteration with the fold change that
+came back, then the recommendation. Takes a few seconds. The same budget laid
+out as plates instead — one at a time, two plates of five, one plate of ten,
+and the three batch strategies — is:
 
 ```bash
 uv run python -m src.batch
 ```
 
+### Run the evaluation
+
+This is the part worth running. It re-measures every comparison in this
+README: both panels, the exploration margin, the plate layouts, the three
+batch strategies, the cost ceilings, the learning curves and the stopping
+rules, each against random search and a do-nothing control.
+
 ```bash
 uv run python -m src.evaluation
 ```
+
+It prints a table per section and takes **about half an hour**. Nothing is
+cached, every number comes from a fresh run, and the seeds are fixed — so two
+runs of this command agree exactly, and any difference from the tables above
+is a real change in the code rather than noise.
+
+### Redraw the figures
 
 ```bash
 uv run python -m src.plot_results
 ```
 
+Writes the four figures at the top of this README. Three are instant; the
+budget curves take about five minutes, because they re-grade a recommendation
+after every well of every run.
+
 ```bash
-uv run pytest
+uv run python -m src.plot_search
 ```
 
-`generate_dataset` rewrites `data/experiments.csv`; the file is committed, so
-this is only needed after changing the simulator. `optimizer` runs the sequential
-loop once and prints each experiment it chooses. `batch` runs the same budget as
-plates of various sizes. `evaluation` runs every comparison in this README,
-including the six-nutrient one and finding 9's learning curves, and takes
-about half an hour. `plot_results` redraws the four figures below; three are
-instant and the budget curves take about five minutes, since they re-grade a
-recommendation after every well of every run.
+Writes `figures/search_paths.png`, the figure in finding 1. A few seconds.
+
+### Run the tests
+
+```bash
+uv run pytest -q
+```
+
+117 tests, about 80 seconds. They cover the response curves and the noise, the
+panel and its preparable doses, the GP fit and the noise floor of finding 8,
+plate selection, the cost metric and ceiling, and — the one that guards the
+whole project — that the evaluation harness cannot see the answer it is
+grading against.
+
+### What you can expect to reproduce
+
+| command | time | output |
+|---|---|---|
+| `python -m src.generate_dataset` | instant | `data/experiments.csv`, unchanged |
+| `python -m src.optimizer` | seconds | one run, printed |
+| `python -m src.batch` | seconds | five plate layouts, printed |
+| `python -m src.plot_search` | seconds | 1 figure |
+| `python -m src.plot_results` | ~5 min | 4 figures |
+| `python -m src.evaluation` | ~30 min | every table in this README |
+| `pytest -q` | ~80 s | 117 passing tests |
+
+Long runs belong in the background. Nothing in the project writes outside
+`data/`, `figures/` and the test cache, so a run leaves the repository clean
+apart from the figures it was asked to redraw.
 
 ## How it works
 
@@ -1383,7 +1461,7 @@ is exactly when anyone would reach for it.
 ```
 docs/simulation.md            what the simulator assumes, and its limits
 data/experiments.csv          starting dataset (generated, committed)
-notebooks/exploration.ipynb   response curves and a fold-change heatmap
+notebooks/exploration.ipynb   the first look at the data (historical; see below)
 src/simulation.py             ground-truth response surface
 src/generate_dataset.py       noisy lab interface + starting grid
 src/panel.py                  what the lab can dose: nutrients, ranges, steps, prices
@@ -1409,6 +1487,12 @@ tests/test_cost.py            prices, the value metric, and the cost ceiling
 tests/test_model.py           the GP fit, and the noise floor finding 8 added
 tests/test_evaluation.py      the harness's blindness, and the learning curve
 ```
+
+`notebooks/exploration.ipynb` is the exception to everything above: it is from
+the first day of the project, imports nothing from `src/`, and shows none of
+the current pipeline. It is kept as a record of the initial look at the twenty
+wells, with its output cells saved so GitHub renders it without anyone running
+it. Start anywhere else.
 
 Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`.
 `requirements.txt` is exported from that lock for anyone not using uv; don't
