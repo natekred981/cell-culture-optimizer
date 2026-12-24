@@ -19,9 +19,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from src.evaluation import (STOPPING_RULES, _before, _stale, confirm,
-                            curve_summary, ei_predicts_remaining,
-                            learning_curve, stopping_rules)
+from src.evaluation import (STOPPING_RULES, _before, _stale, compare_margins,
+                            confirm, curve_summary, ei_predicts_remaining,
+                            learning_curve, on_a_wall, stopping_rules)
 from src.panel import TWO_NUTRIENT
 
 EVALUATION = Path(__file__).resolve().parent.parent / "src" / "evaluation.py"
@@ -208,6 +208,36 @@ def test_the_curve_summary_keeps_the_worst_column():
     table = curve_summary(curve)
     assert list(table.columns) == ["mean", "std", "worst"]
     assert (table["worst"] <= table["mean"] + 1e-9).all()
+
+
+def test_a_wall_is_geometry_and_not_a_look_at_the_answer():
+    """Finding 1's wall count has to be computable without the optimum.
+
+    It is the one diagnostic column of that table the harness can produce; the
+    README's median miss is distance to the optimum and stays out of here.
+    This checks the corners and the middle of the box directly, so the column
+    cannot quietly start meaning "far from the peak".
+    """
+    lo, hi = TWO_NUTRIENT.bounds[:, 0], TWO_NUTRIENT.bounds[:, 1]
+    assert on_a_wall(lo, TWO_NUTRIENT)
+    assert on_a_wall(hi, TWO_NUTRIENT)
+    assert on_a_wall(np.array([lo[0], (lo[1] + hi[1]) / 2]), TWO_NUTRIENT)
+    assert not on_a_wall((lo + hi) / 2, TWO_NUTRIENT)
+
+
+def test_the_margin_comparison_runs_every_arm_on_the_same_wells():
+    """Finding 1 compares margins, so only the margin may differ.
+
+    It also carries both controls: a margin that beats the other margin but
+    not random search has not earned anything, which is the whole shape of
+    finding 1.
+    """
+    margins = compare_margins(seeds=range(2), xis=(0.01, 1.5))
+    methods = set(margins.method)
+    assert {"xi = 0.01", "xi = 1.5", "random search",
+            "no new experiments"} == methods
+    # Every arm graded on every seed, so the table can be read paired.
+    assert margins.groupby("method").seed.count().nunique() == 1
 
 
 def test_confirmation_averages_away_most_of_the_assay_noise():

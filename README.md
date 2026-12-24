@@ -11,6 +11,15 @@ where the whole surface can be drawn and checked by eye, and a six-nutrient
 serum-free formulation (adding insulin, transferrin, selenium and FGF2) where
 it cannot.
 
+**Nothing here is a biological result.** The response surface is invented, the
+prices are order-of-magnitude stand-ins, and no number below was measured in a
+lab or fitted to one. Every finding is about how a search behaves on a surface
+whose answer was known in advance to the simulator and withheld from the
+optimizer — which is what makes the search claims testable and the biology
+claims nonexistent. [`docs/simulation.md`](docs/simulation.md) sets out what is
+assumed, what is borrowed from the literature, and which conclusions the
+surface cannot support.
+
 The interesting part isn't the model — a GP with Expected Improvement is
 textbook. It's what the evaluation harness found once the optimizer was
 measured against controls instead of assumed to work: two bugs that raised no
@@ -25,6 +34,13 @@ the direction that makes the earlier work look smaller. Finding 9 is the one
 that started as a plausible improvement and ended as a reason not to make it:
 the acquisition function reads as if the run converges early, and measuring
 what the late wells actually buy says otherwise.
+
+An audit of the harness itself then took finding 4's headline apart: the gap
+over random search in six nutrients is real and bigger than reported, but the
+"twelvefold" that sat on top of it was a ratio over a denominator that is not
+distinguishable from zero. What replaces it is a cleaner claim and a less
+flattering one — in two nutrients this machinery is a coin flip against random
+search, and dimension is what it is for.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -45,7 +61,18 @@ with a 10-experiment budget. Only ξ differs:
 | ξ = 0.01 | 11.656 | 0.838 | 10.281 | 4 of 15 | 5.02 mM |
 | **ξ = 1.5** | **11.968** | 0.730 | **10.095** | 2 of 15 | **3.52 mM** |
 | random search | 11.817 | 0.736 | 10.240 | 2 of 15 | — |
-| no new experiments | 7.813 | 3.632 | 1.760 | — | — |
+| no new experiments | 7.813 | 3.632 | 1.760 | 7 of 15 | — |
+
+Every column but the last is now produced by `python -m src.evaluation`; this
+table used to be a one-off measurement, which left the README's *first*
+finding resting on numbers nothing regenerated. The median miss is distance to
+the optimum and cannot go in the harness at any price — it lives in
+`plot_search`, which is allowed to see the surface because it draws it.
+
+The 7 of 15 in the last row is not a flaw in the baseline, it is the baseline
+working: a GP given five wells and no budget has nothing better to go on than
+the edge of the box, which is most of why spending a budget at all is worth
+anything.
 
 At ξ = 0.01 the optimizer is barely distinguishable from picking points at
 random — 11.656 against 11.817, and behind on the mean. All that machinery, and
@@ -70,9 +97,12 @@ against ξ = 1.5 is clear: 11.656 against 11.968, four runs recommending an edge
 against two, a median miss of 5.02 mM against 3.52 mM. Setting the margin below
 what the assay can measure costs real accuracy, which is the finding.
 
-**The margin over random search is small, and it used to look much larger.** At
-ξ = 1.5 the mean beats random by 0.15 and the two standard deviations are
-indistinguishable, 0.73 against 0.74. Until the GP's noise term was bounded
+**There is no margin over random search here, and there used to look like a
+large one.** At ξ = 1.5 the mean beats random by 0.15 and the two standard
+deviations are indistinguishable, 0.73 against 0.74. Paired over 30 seeds the
+difference is 0.206 ± 0.274, an interval straddling zero with the optimizer
+behind on 16 seeds of 30 — a coin flip, which is the honest description and a
+stronger statement than "small". Until the GP's noise term was bounded
 below by the assay's own, this row read 12.232 ± 0.164 against 11.815 ± 0.767 —
 a fivefold variance gap, and for a long time the headline of this finding.
 Finding 8 is that change and what it bought on the six-nutrient panel. Random
@@ -272,28 +302,46 @@ that caught it was a number from a *different* experiment that didn't line up.
 ## Finding 4: the advantage over random search is a function of dimension
 
 Two nutrients is a gentle problem. Ten experiments spent at random cover a
-rectangle well enough that random search is a respectable control — it loses to
-Bayesian optimization by 0.15 fold change, which is barely a difference at all
-and certainly not a reason to build anything.
+rectangle well enough that random search is not merely a respectable control,
+it is an undefeated one: paired over 30 seeds the optimizer leads by
+0.206 ± 0.274 and loses outright on 16 of them. There is no measured advantage
+to report here, which is not a reason to build anything.
 
 Six nutrients is the problem the literature actually works on, and it is a
 different animal. The same budget covers a vanishing fraction of the space,
 nothing can be read off one nutrient at a time because the surface does not
 separate, and the narrow nutrient (selenium) is easy to miss entirely.
 
-Thirty wells of a space-filling screen, then thirty more experiments, 8 seeds:
+Thirty wells of a space-filling screen, then thirty more experiments, 15 seeds:
 
 | method | mean | std | worst |
 |---|---|---|---|
-| bayesian | 9.544 | 0.717 | 8.240 |
-| random | 7.618 | 1.647 | 5.956 |
-| no new experiments | 5.591 | 2.171 | 2.861 |
+| bayesian | 9.431 | 0.780 | 7.629 |
+| random | 7.337 | 1.740 | 4.461 |
+| no new experiments | 5.789 | 2.244 | 1.459 |
 
-**The gap over random search goes from 0.15 to 1.93 — more than twelvefold —
-for the same machinery on a harder problem.** That is the honest case for Bayesian
-optimization: in two dimensions it is a marginal improvement that a careful
-grid would match, and the reason to reach for it is that real media have tens
+Paired on identical starting wells, the gap is **+2.094 ± 0.427**, a 95%
+interval of [+1.26, +2.93], and Bayesian optimization loses on 2 seeds of 15.
+
+**The honest contrast is not a ratio, it is a difference in kind.** Run the
+same comparison on two nutrients, paired the same way over 30 seeds, and the
+gap is **+0.206 ± 0.274** — an interval of [−0.33, +0.74] that contains zero,
+with Bayesian optimization losing on **16 seeds of 30**. In two dimensions this
+machinery is a coin flip against picking points at random. In six it wins
+almost every time by about two fold change.
+
+That is the case for Bayesian optimization, and it is a case about dimension:
+in two dimensions it is not a marginal improvement, it is no measured
+improvement at all, and the reason to reach for it is that real media have tens
 of components, not two.
+
+This table said 8 seeds for a long time, against this project's own floor of
+15, and the claim on top of it was that the gap grew "more than twelvefold" —
+2.09 divided by 0.206. That ratio was never defensible: its denominator's
+interval spans zero, so the ratio it implies runs from about 3 to unbounded,
+and a ratio is the wrong shape of claim when the denominator is a non-result.
+Finding 1 had already conceded as much two sections earlier ("barely a
+difference at all"), and this finding went on dividing by it anyway.
 
 Note that nobody here gets near what the two-nutrient runs reach. Sixty wells
 in six dimensions is not enough to find the optimum of this surface — it is
@@ -883,7 +931,10 @@ about half an hour.
 
 ## How it works
 
-**1. The biology (`src/simulation.py`).** Six nutrients — glucose, glutamine,
+**1. The stand-in for the biology (`src/simulation.py`).** Everything in this
+section describes a synthetic surface, not chicken cells: the curves below were
+chosen, not fitted, and the paragraph after them says so in full. Six nutrients
+— glucose, glutamine,
 insulin, transferrin, selenium and FGF2. Each has a response curve returning a
 growth factor from 0 to 1: zero at starvation, one at that nutrient's optimum,
 falling back to zero when the concentration turns toxic. The product drives 72
@@ -984,6 +1035,15 @@ Every method is held to the same standard:
 - the same `recommend` call at the end
 
 so the only difference between the arms is how each one chooses its next point.
+
+The confirmation step is stronger than it looks, and worth stating because it
+bounds what the comparisons can get wrong. `confirm` draws its 30 replicate
+wells from a fixed seed, so every recommendation is graded through the *same*
+standardised deviates: the grade is the true value at that point times one
+shared noise factor, measured at 0.9979 across every point tried. Confirmation
+noise is therefore common to all arms and cannot reorder them. Whatever else
+may be wrong with a comparison here, it is not that one arm got a lucky plate —
+there is one plate, and everyone is on it.
 Two controls run alongside: **random search**, which spends the same budget on
 uniformly random points, and **no new experiments**, which recommends from the
 starting wells alone and shows what the budget actually bought.

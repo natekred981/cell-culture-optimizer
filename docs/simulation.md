@@ -183,7 +183,14 @@ That is what makes the README's numbers comparable across months.
 
 Across different seeds the optimizer's own variability is visible, which is the
 point of reporting standard deviations: over 15 seeds, confirmed fold change is
-12.232 ± 0.164 in two nutrients and 6.885 ± 2.688 in six, from 10 experiments.
+11.968 ± 0.730 in two nutrients, from 10 experiments.
+
+That figure used to read 12.232 ± 0.164, and this document went on quoting it
+long after finding 8 superseded it — which is exactly the failure the paragraph
+above describes, committed in the file that warns against it. A six-nutrient
+figure once sat beside it and is dropped rather than guessed at, since the
+README's six-nutrient comparisons run 30 experiments, not 10. Take any number
+here as subordinate to the README's.
 
 A seed-dependence worth knowing about: in the committed 20-well grid the best
 single well is W015, but that is a property of seed 42. Re-running the same grid

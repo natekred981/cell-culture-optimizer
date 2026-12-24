@@ -134,6 +134,61 @@ def compare(seeds=range(15), n_iterations=10, n_start_wells=None,
     return pd.DataFrame(rows)
 
 
+def on_a_wall(x, panel, margin=0.015):
+    """Does the recommendation sit against the edge of the box?
+
+    Finding 1 reads this as a symptom: a margin below the assay's noise sends
+    EI along the boundary instead of into the surface, and the recommendation
+    comes back pressed against a wall. It is pure geometry -- where the point
+    sits in the box the lab defined -- so it stays blind. `margin` is a
+    fraction of each nutrient's own range, which is what makes one number mean
+    the same thing in mM and in ng/mL.
+
+    This is the one column of finding 1's table the harness can produce. The
+    README also quotes a median miss, the distance from the recommendation to
+    the optimum, and that cannot live here at any price: it is the answer.
+    """
+    lo, hi = panel.bounds[:, 0], panel.bounds[:, 1]
+    at = (np.asarray(x, dtype=float) - lo) / (hi - lo)
+    return bool(np.any(at < margin) or np.any(at > 1.0 - margin))
+
+
+# The margins finding 1 compares: the value in `acquisition.XI`, and the 0.01
+# it started at, which is sixty times smaller than the noise on a single well.
+XI_SWEEP = (0.01, XI)
+
+
+def compare_margins(seeds=range(15), n_start_wells=5, panel=TWO_NUTRIENT,
+                    xis=XI_SWEEP, n_iterations=10):
+    """Finding 1: what a badly set exploration margin costs.
+
+    This existed only as a one-off measurement for a long time, which left the
+    README's *first* finding resting on numbers no command regenerated. The
+    controls ride along for the usual reason -- a margin that beats the other
+    margin but not random search has not earned anything.
+    """
+    rows = []
+    for seed in seeds:
+        start = starting_data(n_start_wells, seed=seed, panel=panel)
+
+        def grade(method, x):
+            return {"method": method, "seed": seed,
+                    "confirmed_fold": confirm(x, panel),
+                    "on_a_wall": on_a_wall(x, panel)}
+
+        for xi in xis:
+            _, x = run_optimization(start, n_iterations=n_iterations, seed=seed,
+                                    panel=panel, xi=xi, verbose=False)
+            rows.append(grade(f"xi = {xi}", x))
+        _, x = run_random_search(start, n_iterations=n_iterations, seed=seed,
+                                 panel=panel)
+        rows.append(grade("random search", x))
+        rows.append(grade("no new experiments",
+                          recommend(start, panel, seed=seed)))
+
+    return pd.DataFrame(rows)
+
+
 # How the same 10-experiment budget can be laid out, from fully sequential to a
 # single plate chosen up front. Feedback rounds fall as the plates get bigger.
 #
@@ -517,6 +572,14 @@ if __name__ == "__main__":
         print(f"\n=== Two nutrients, from {label} ===")
         print(summarize(compare(n_start_wells=n_start_wells)))
 
+    # Finding 1's margin comparison, which used to be a one-off measurement.
+    print("\n=== What the exploration margin costs, two nutrients, "
+          "5 starting wells, 15 seeds ===")
+    margins = compare_margins()
+    table = summarize(margins)
+    table["on_a_wall"] = margins.groupby("method", sort=False).on_a_wall.sum()
+    print(table)
+
     print(f"\n=== The same 10 experiments, laid out in plates "
           f"(5 starting wells, {len(BATCHING_SEEDS)} seeds) ===")
     batched = compare_batching()
@@ -554,8 +617,11 @@ if __name__ == "__main__":
                worst=("confirmed_fold", "min"), price=("price", "mean"),
                value=("value", "mean")).round(3))
 
+    # Fifteen, not the eight this ran at for a long time. Finding 4 is the
+    # headline case for the whole method and it was the one table under this
+    # project's own floor; eight seeds cannot carry it.
     print("\n=== Six nutrients, from a 30-well screen, 30 more experiments ===")
-    print(summarize(compare(seeds=range(8), n_iterations=30, n_start_wells=30,
+    print(summarize(compare(seeds=range(15), n_iterations=30, n_start_wells=30,
                             panel=SIX_NUTRIENT)))
     # Finding 9: what each well buys, and whether anything the loop can see
     # says when to stop buying.
