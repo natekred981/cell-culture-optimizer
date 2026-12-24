@@ -42,6 +42,93 @@ distinguishable from zero. What replaces it is a cleaner claim and a less
 flattering one — in two nutrients this machinery is a coin flip against random
 search, and dimension is what it is for.
 
+## Where to find what
+
+The findings are the substance and they come first, but they assume the
+machinery. If you are reading this cold, these are the shortest routes in.
+
+| question | section |
+|---|---|
+| What problem is this solving, and why does it matter? | [Why bother](#why-bother-optimising-a-medium) |
+| Why Bayesian optimization in particular? | [Why Bayesian optimization](#why-bayesian-optimization-and-not-something-simpler) |
+| What biology is being simulated, and which nutrients? | [How it works §1–2](#how-it-works), [`docs/simulation.md`](docs/simulation.md) |
+| What does the simulation assume? | [Limitations](#limitations), [`docs/simulation.md`](docs/simulation.md) |
+| How does the Gaussian process work here? | [How it works §4](#how-it-works) |
+| How does Expected Improvement pick a well? | [How it works §5](#how-it-works) |
+| How are experimental constraints handled? | [Constraints](#what-the-lab-can-and-cannot-do) |
+| How was any of this evaluated? | [How the evaluation stays honest](#how-the-evaluation-stays-honest) |
+| What were the important findings? | [Findings at a glance](#findings-at-a-glance) |
+| What are the limits of the claims? | [Limitations](#limitations) |
+| What would change with real data? | [With real experimental data](#with-real-experimental-data) |
+| How do I run it? | [Quick start](#quick-start) |
+
+### Findings at a glance
+
+| # | finding | panel |
+|---|---|---|
+| [1](#finding-1-a-badly-set-exploration-margin-makes-ei-lose-to-random-search) | An exploration margin set below the assay's noise makes EI no better than random search | 2 |
+| [2](#finding-2-the-search-box-was-inferred-from-the-data-so-it-could-exclude-the-answer) | A search box read off the data can exclude the answer before the first well is run | 2 |
+| [3](#finding-3-what-matters-is-rounds-of-feedback-not-experiments) | Rounds of feedback are the scarce resource; one plate with no feedback is where runs fail | 2 |
+| [4](#finding-4-the-advantage-over-random-search-is-a-function-of-dimension) | The advantage over random search is a function of dimension: a coin flip in two, decisive in six | 2 and 6 |
+| [5](#finding-5-finding-a-good-formulation-and-learning-what-matters-are-different-problems) | Optimising well and learning which nutrients matter need different amounts of data, and different designs | 6 |
+| [6](#finding-6-the-plates-spread-was-the-wrong-thing-to-blame) | A diversity penalty sets how far a pick moves, never which way — the tightest plate still lost | 6 |
+| [7](#finding-7-the-best-way-to-optimise-a-ratio-is-not-to-optimise-the-ratio) | Constrain the quantity you know exactly, model the one you don't, and never divide one by the other | 6 |
+| [8](#finding-8-the-model-believed-the-assay-was-perfect) | The GP fitted zero assay noise in 16 screens of 16; bounding it halved nothing and doubled the worst case | 2 and 6 |
+| [9](#finding-9-the-acquisition-function-is-not-a-progress-bar) | EI falling to zero does not mean the run has converged — the wells it prices at nothing fix the worst runs | 2 and 6 |
+
+Findings 1, 2 and 8 are bugs or misconfigurations that raised no error and
+looked fine in a plot. That is most of the argument for the harness.
+
+## Why bother optimising a medium
+
+Cultivated meat is cells grown in a tank instead of an animal, and the
+single largest cost of running that tank is the growth medium — the liquid the
+cells are fed. Published cost models and industry techno-economic analyses put
+medium at the dominant share of the cost of goods, and within the medium the
+recombinant growth factors dominate again. A formulation that reaches the same
+cell density on less FGF2 is worth more than almost any other improvement
+available, which is why media optimization is where the field spends its bench
+time.
+
+The trouble is that a formulation is a point in a space with one dimension per
+component, each well takes 72 hours and costs real money, and the components
+interact — so you cannot optimise them one at a time. A six-component panel at
+five levels each is 15,625 wells. Nobody runs that. The practical question is
+always: given a budget of a few dozen wells, which ones?
+
+## Why Bayesian optimization, and not something simpler
+
+The alternatives are all in use, and each one fails for a reason this project
+can show rather than assert:
+
+- **One factor at a time.** Vary glucose with everything else fixed, take the
+  best, move on. It is the cheapest design and it is wrong whenever components
+  interact, which these do: the best transferrin dose moves by half depending
+  on how much selenium is present ([`docs/simulation.md`](docs/simulation.md)),
+  so the answer you get depends on the order you tested in.
+- **Full factorial / design of experiments.** Correct and exhaustive, and the
+  well count is exponential in the number of components. This is the design the
+  committed 20-well dataset uses, on *two* nutrients.
+- **Random or space-filling screening.** A genuinely strong baseline, which is
+  why it is a control in every comparison here rather than a straw man. In two
+  nutrients it is not beaten (finding 1, finding 4). In six it loses by about
+  two fold change (finding 4), because the same budget now covers a vanishing
+  fraction of the space.
+
+Bayesian optimization is the method that spends a *small* budget adaptively: fit
+a cheap probabilistic model to the wells you have, use it to decide which single
+well is most worth running next, run it, refit. It fits this problem because
+every property it needs is present — experiments are expensive, the response is
+smooth-ish in continuous inputs, the number of components is tens rather than
+thousands, and there is no gradient to follow. The model also carries
+uncertainty, which is what lets the search distinguish "we know this is
+mediocre" from "we have never looked here".
+
+What it is *not* is free. Findings 1, 2 and 8 are all cases where the machinery
+ran without error, produced plausible plots, and was no better than random — and
+the only reason that was visible is that random search was measured alongside it
+every time.
+
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
 Expected Improvement has a parameter, ξ, that sets how much a candidate must be
@@ -973,6 +1060,25 @@ and the finest increment it can pipette. `TWO_NUTRIENT` is the original
 problem, `SIX_NUTRIENT` the full one, and everything downstream works from a
 panel rather than from hardcoded column names.
 
+| nutrient | stands in for | range the assay can prepare | pipetting step | price |
+|---|---|---|---|---|
+| glucose | carbon source | 2 – 35 mM | 0.25 mM | $0.0001 / mM / L |
+| glutamine | carbon and nitrogen source | 0.5 – 7.5 mM | 0.05 mM | $0.004 / mM / L |
+| insulin | survival and uptake signalling (ITS) | 0 – 40 µg/mL | 0.25 µg/mL | $0.30 per µg/mL / L |
+| transferrin | iron carrier (ITS) | 0 – 30 µg/mL | 0.25 µg/mL | $2.00 per µg/mL / L |
+| selenium | glutathione-peroxidase cofactor (ITS) | 0 – 150 nM | 1 nM | $1e-7 per nM / L |
+| FGF2 | the myoblast mitogen | 0 – 60 ng/mL | 0.5 ng/mL | $0.50 per ng/mL / L |
+
+The first two are the `TWO_NUTRIENT` panel; all six are `SIX_NUTRIENT`. Every
+column is fixed before any well is run and none of it is a peek at the answer:
+ranges and steps come from what the assay can prepare, prices from a catalogue.
+Each range brackets its nutrient's optimum with room either side, so the search
+is never asked to extrapolate and never handed a free answer in a corner —
+[`docs/simulation.md`](docs/simulation.md) checks that by probing every edge.
+Prices are order-of-magnitude stand-ins chosen so the shape is right: at the
+top of the box transferrin is about $60 of a $107 litre and the sugars are
+rounding errors, over a $5 basal floor for everything the search cannot touch.
+
 `Panel.measure` wraps the true formula in 5% Gaussian noise and is the only
 door to the biology. Nothing in the model, the search or the evaluation calls
 `simulation_formula` directly.
@@ -982,12 +1088,40 @@ glucose at 2, 8, 16, 20, 35 mM crossed with glutamine at 0.5, 1.5, 4.5, 7.5 mM,
 one well each, 1,000 cells seeded. The best single well is W015 (glucose 20,
 glutamine 4.5) at a fold change of 11.901. No grid point sits on the optimum.
 
-**4. The model (`src/model.py`).** A Gaussian process with a Matérn ν = 2.5
-kernel, one length scale per nutrient (ARD), plus a white-noise term for the
-assay noise, bounded below by what the assay is known to do — see finding 8 for
-why that bound has to be there. Inputs are standardized first, since the
-nutrients are dosed in units that differ by three orders of magnitude. On the
-20 two-nutrient wells it fits:
+**4. The model (`src/model.py`).** The surrogate: something cheap to evaluate
+that stands in for the 72-hour experiment while the search decides where to
+look.
+
+A Gaussian process is a distribution over functions. Rather than fitting
+coefficients, it assumes only that formulations with similar concentrations
+give similar fold changes, and the kernel says how fast that similarity decays
+with distance. Conditioned on the wells already run, it returns at every point
+in the box both a **predicted fold change** and a **standard deviation** — and
+the second is what makes the whole method work. Near a measured well the
+uncertainty is small; far from every well it widens back out to the prior. A
+plain regression would give the prediction and not the uncertainty, and the
+search would have no way to tell a point it knows is mediocre from a point it
+has never looked at.
+
+Three choices in the fit, each of which earns its place:
+
+- **Matérn ν = 2.5** rather than the squared-exponential default. The RBF
+  kernel assumes the response is infinitely differentiable, which is a strong
+  claim about biology; Matérn ν = 2.5 assumes two derivatives. Even that is
+  optimistic here — selenium's curve has a cusp at its optimum, a mismatch
+  [`docs/simulation.md`](docs/simulation.md) documents rather than hides.
+- **One length scale per nutrient (ARD)**, so the fit reports how far you can
+  move in each nutrient before growth changes, relative to the range it was
+  varied over. With six nutrients that is a result in itself — and finding 5 is
+  about how much data it takes before it is worth reading.
+- **A white-noise term** for the assay, bounded below by what the assay is
+  known to do. Left unbounded it fitted *zero* and interpolated noisy readings
+  exactly; finding 8 is that bug and what the bound bought.
+
+Inputs are standardized first, since the nutrients are dosed in units that
+differ by three orders of magnitude and a shared kernel cannot otherwise
+compare them. Targets are fold change, not raw cell count. On the 20
+two-nutrient wells it fits:
 
 ```
 1.32² * Matern(length_scale=[1.89, 1.03], nu=2.5) + WhiteKernel(noise_level=0.00601)
@@ -998,8 +1132,41 @@ matter": a short length scale means growth responds fast to that nutrient,
 relative to the range it was varied over. Finding 5 is about how much data that
 reading actually needs before it is worth anything.
 
-**5. The acquisition function (`src/acquisition.py`).** Expected Improvement
-over the GP's posterior, with the ξ margin described above.
+**5. The acquisition function (`src/acquisition.py`).** The rule that turns a
+posterior into a decision: of all the formulations the lab could prepare, which
+single one is most worth the next 72 hours?
+
+Expected Improvement answers it by asking, at each candidate point, *how much
+this well is expected to beat the best result so far, counting only the cases
+where it beats it at all*. A well that comes back worse than what you have
+already costs nothing you have not already spent, so the downside is truncated
+at zero and only the upside is averaged. With the GP supplying a mean μ(x) and
+a standard deviation σ(x) at every point, that expectation has a closed form —
+three lines of `scipy.stats.norm` — and it carries the explore/exploit trade
+without anyone having to tune a weight:
+
+- Where μ is high, EI is high: the model already believes in the point.
+  **Exploitation.**
+- Where σ is high, EI is also high, because a wide posterior gives real
+  probability of a large overshoot even if the mean is mediocre.
+  **Exploration.**
+- Where both are low, EI is nearly zero — a place the model is confident is
+  bad. Those are the points the search skips, and skipping them is the entire
+  saving over a grid.
+
+One parameter, ξ, sets the margin a candidate must clear before it counts as an
+improvement at all. It exists because the assay is noisy: without it, EI chases
+differences the plate reader cannot resolve, re-testing a neighbourhood it has
+already measured. ξ is in fold change, the same unit as the noise, and it is
+set to 1.5 — above the ±0.6 a single well carries at 5% CV. Finding 1 is what
+happens when it is set below that instead, and it is the first finding for a
+reason.
+
+Two things EI is not. It is not a progress bar: its magnitude collapsing to
+10⁻⁷ does not mean the run has converged, and finding 9 measures what the wells
+it prices at nothing are actually worth. And it is not a batch rule: it scores
+one next point, so its top ten candidates are ten neighbours of the same
+maximum, which is finding 3.
 
 **6. The acquisition search (`src/search.py`).** Finding the best point in the
 box without enumerating it. A Sobol cloud locates the promising basins, then
@@ -1019,6 +1186,49 @@ when it is read off the data instead. After the budget is spent, `recommend`
 returns where the GP predicts the peak, **not** the best well observed. With 5%
 noise the luckiest well is usually a noisy overshoot rather than the true best
 point.
+
+## What the lab can and cannot do
+
+Textbook Bayesian optimization maximises an acquisition function over a box.
+Every real constraint here is a departure from that, and each one is handled in
+a different place for a different reason:
+
+| constraint | where it lives | how it is enforced |
+|---|---|---|
+| Concentrations the assay can prepare | `Panel` bounds | the search box, fixed before the first well — **finding 2** |
+| Doses that can actually be pipetted | `Panel.preparable` | every candidate is snapped to the lattice, in the scan and the polish — **finding 4** |
+| Wells run in parallel, not one at a time | `src/batch.py` | plate selection: believer, naive, penalised — **findings 3 and 6** |
+| A cost ceiling per litre | `Panel.affordable` | the feasible set the search may score, and the recommendation too — **finding 7** |
+| Measurement noise | `Panel.measure`, the GP's noise term | 5% CV on every well; the noise term is bounded below by it — **finding 8** |
+| A fixed experiment budget | the run itself | no stopping rule, deliberately — **finding 9** |
+
+Three of these are worth drawing out, because they are where the textbook
+answer and the lab answer differ:
+
+**Discretisation is physical, and it is also load-bearing numerically.** No lab
+pipettes to arbitrary precision, so a candidate at glucose 11.48372 mM is not a
+formulation — it is a rounding error with a decimal point. Snapping every
+candidate to a preparable dose is honesty about the apparatus. It turned out to
+matter for a second reason: maximising EI *exactly* on a GP fitted to a handful
+of noisy wells exploits the surrogate's artifacts, and the lattice the original
+code happened to enumerate had been acting as an accidental regulariser.
+Finding 4 is that measurement.
+
+**Parallelism is the real constraint, not the well count.** A 72-hour culture
+means ten sequential experiments is a month of bench time. Finding 3 measures
+what buying calendar time costs in accuracy, and the answer — rounds of
+feedback matter, plate size mostly does not, and one plate with no feedback is
+where runs fail badly — is the kind of thing a lab planning a screen would want
+before committing.
+
+**The cost ceiling is exact, and that is why it is not modelled.** The usual
+treatment of a constrained problem fits a second surrogate to the constraint
+and multiplies EI by a probability of feasibility. Here the price list is on
+the bench: `Panel.cost` is arithmetic on the recipe, known before anything is
+run. So the constraint is simply the search space, with no feasibility
+machinery at all. Knowing what a formulation costs says nothing about how well
+it grows, so this is not a leak — and finding 7 is about why a *ratio* of the
+two is a much worse idea than it looks.
 
 ## How the evaluation stays honest
 
@@ -1162,6 +1372,112 @@ rule with a well it never ran.
 Throughout, the optimum is located by scanning the surface rather than
 hardcoded, so the tests survive a retuned surface and don't restate the answer
 the optimizer is searching for.
+
+## Limitations
+
+The limits worth knowing before quoting anything here, in roughly the order
+they would bite.
+
+**The surface is invented.** Every peak location, every curve exponent and the
+whole premise that growth factorises into six dose–response curves times two
+interactions is assumption. The nutrient identities and the mechanisms come
+from serum-free media practice; none of the numbers was fitted to chicken
+myoblast data, because no published titration of these six against chicken
+myoblast growth exists to fit to. Nothing here is a claim about chicken cells,
+or about what a real medium should contain.
+[`docs/simulation.md`](docs/simulation.md) is the full accounting of what is
+borrowed and what is made up.
+
+**The noise model flatters the optimizer.** It is 5% Gaussian, independent
+between wells, identical across the whole box, and stationary over time. A real
+plate has edge effects, batch-to-batch variation in the medium, operator
+differences and drift between the day the screen was run and the day the
+optimizer's wells were run. Those are *correlated*, so the confirmation step —
+30 replicates averaged down to about 1% — would not shrink them the way it
+shrinks this noise. The experiment counts here are a property of independent
+Gaussian noise and should not be read as "a real screen needs 30 wells".
+
+**Nothing dies.** A growth factor of zero gives a fold change of exactly 1.0:
+the cells sit there. A real bad well is informative in a way a flat one is not,
+and 49% of dead wells here read *below* the number seeded, which a real assay
+with a counting floor would not do. This is the simulator's largest single
+departure from biology.
+
+**One reading, one time point.** No growth curve, no lag phase, no nutrient
+depletion, no waste accumulation over the 72 hours — which is precisely the
+mechanism the one real measurement in the reading list
+([O'Neill et al., 2022](https://doi.org/10.1038/s41538-022-00157-z)) was about.
+Cells here do not consume what they are given.
+
+**Costs are a shape, not a price list.** The prices are order-of-magnitude
+stand-ins chosen so that recombinant proteins dominate and sugars are rounding
+errors. Finding 7's conclusions *should* depend on that shape and not on the
+digits, and that has not been tested against a second table.
+
+**The comparisons are small.** Most sit at 15–30 seeds, which separates large
+differences and leaves several of the interesting ones unresolved — and this
+README says so each time rather than rounding them into wins. Several results
+have already moved once when something upstream changed (findings 2, 3, 6 and 8
+all record a number that shrank or reversed), which is the honest expectation
+for the rest.
+
+**Six nutrients is still small.** Real media have tens of components. Nothing
+in the pipeline assumes a dimension, but nothing here has been run past six
+either, and a GP with ARD is not obviously the right surrogate at thirty.
+
+## With real experimental data
+
+What would change if the simulator were replaced by an actual plate reader —
+which is the thing this project is practice for.
+
+**The confirmation step stops being cheap, so grading changes.** Here every
+recommendation is graded on 30 fresh replicate wells, which costs nothing
+because the simulator is a function call. In a lab that is a whole plate per
+method per seed, and the seed-replication this project leans on — 15 to 30
+independent runs of each arm — is not available at all. You get one run. That
+inverts the reporting: the standard deviation and worst case, which are already
+the columns treated as decisive here, would be all there is, and they would
+have to be estimated from the assay's own replicate structure rather than from
+re-running the search.
+
+**Noise becomes structured, and the model has to know it.** Plate position,
+passage number and batch would all need to be in the design — randomised
+across conditions at minimum, and ideally carried as a nuisance term in the GP
+rather than averaged over. Finding 8 is the warning: a noise term the model
+fits freely will fit whatever makes the likelihood happiest, and here that was
+zero. Against real data the floor would come from replicate wells on the same
+plate instead of from a known CV.
+
+**Fold change stops being the obvious objective.** Real myoblasts differentiate,
+detach and die; a well with twice the cells and no myogenic potential is not
+better. The measured response would likely be multi-objective — viable cell
+density, viability fraction, maybe a differentiation marker — and the ratio
+lesson from finding 7 applies directly: constrain what you know exactly (cost,
+viability floor), model what you don't, and do not divide one by the other.
+
+**Constraints multiply, and most are exact.** Stock solubility, how many
+components can share a plate layout, shelf life once reconstituted, and the
+fact that some components are only available at fixed catalogue concentrations.
+All of those are known before any well is run, which — per finding 7 — means
+they belong in the feasible set and not in a surrogate.
+
+**Batch structure stops being a choice.** Here plate size is a variable to
+measure; in a lab it is handed to you as 96 wells on a 72-hour cycle. Finding 3
+is the measurement that would transfer most directly, but it would be run with
+the lab's real layout fixed and the question narrowed to how many rounds the
+project can afford.
+
+**Start from a published medium, not from a space-filling screen.** B8 and
+Beefy-9 exist and work. A real campaign optimises *around* a known-good
+formulation under a budget, which is a different starting posterior and
+probably a tighter box than the one used here — and would make the
+"no new experiments" control a much stronger baseline than it is in this
+README.
+
+**The cold-start problem would be real.** Everything here begins from a screen
+run under the same assay as the optimizer's wells. Historical lab data arrives
+from different operators, passages and media lots, and deciding how much to
+trust it is a modelling question this project never has to face.
 
 ## Next
 
