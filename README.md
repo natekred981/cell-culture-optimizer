@@ -62,6 +62,7 @@ machinery. If you are reading this cold, these are the shortest routes in.
 | What are the limits of the claims? | [Limitations](#limitations) |
 | What would change with real data? | [With real experimental data](#with-real-experimental-data) |
 | How do I run it? | [Quick start](#quick-start) |
+| Can I have all of that in one short read? | [`docs/explanation.md`](docs/explanation.md) |
 
 ### Findings at a glance
 
@@ -1459,6 +1460,7 @@ is exactly when anyone would reach for it.
 ## Project layout
 
 ```
+docs/explanation.md           the project explained end to end, in nine parts
 docs/simulation.md            what the simulator assumes, and its limits
 data/experiments.csv          starting dataset (generated, committed)
 notebooks/exploration.ipynb   the first look at the data (historical; see below)
