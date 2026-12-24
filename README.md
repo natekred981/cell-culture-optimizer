@@ -21,7 +21,10 @@ dollar — which is the question anyone paying for the medium is actually
 asking, and the one where the obvious formulation fails hardest. Then finding
 8, which came back through all of it: the model had quietly decided the assay
 was noiseless, and bounding it moved three earlier findings — two of them in
-the direction that makes the earlier work look smaller.
+the direction that makes the earlier work look smaller. Finding 9 is the one
+that started as a plausible improvement and ended as a reason not to make it:
+the acquisition function reads as if the run converges early, and measuring
+what the late wells actually buy says otherwise.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -743,6 +746,96 @@ when it can. The six-nutrient panel is the one that stands in for a real
 medium, and it is where a doubled worst case is worth a tenth of a fold change
 somewhere else.
 
+## Finding 9: the acquisition function is not a progress bar
+
+Expected Improvement collapses as a run goes on. Over a ten-experiment
+two-nutrient run its maximum falls from 3.1 × 10⁻¹ to 1.5 × 10⁻⁷ — six orders
+of magnitude — and the picks bunch up, landing within 0.01 of the box's width
+from a well already run. The obvious reading is that the run converged around
+well four and the rest of the budget is being spent on nothing, which invites a
+stopping rule: watch EI, stop when it bottoms out, hand the wells back.
+
+**That reading is wrong, and it is wrong in the expensive direction.** The
+wells EI prices at nearly zero are the ones that fix the worst runs.
+
+Thirty-six runs, each taken past the budget this README spends and with the
+recommendation blind-graded by `confirm()` after *every single well*: 916
+graded recommendations in all. What the two-nutrient budget buys, 20 seeds from
+a 5-well screen:
+
+| wells spent | 0 | 4 | 6 | 8 | 10 | 15 | 20 |
+|---|---|---|---|---|---|---|---|
+| mean | 7.036 | 10.511 | 10.863 | 11.518 | 11.907 | 12.128 | 12.211 |
+| std | 3.575 | 2.374 | 2.258 | 1.320 | 0.730 | 0.487 | 0.137 |
+| **worst** | 1.760 | 3.716 | 3.679 | 7.287 | **10.095** | 10.138 | 11.938 |
+
+Wells 4 through 10 move the mean by 1.4. They move the worst run from 3.716 to
+10.095 and cut the standard deviation by a factor of three. On the mean alone
+this looks like a plateau and the wells look wasted; on the columns that decide
+whether a method is usable, they are doing their most valuable work of the run.
+Six nutrients tells the same story more slowly — 5.869 to 9.400 over thirty
+experiments, worst run 1.459 to 7.629 — and is still climbing where the budget
+ends.
+
+### Every rule loses to simply spending the budget
+
+Each rule reads only what the loop could read at the time. `dfold` is the fold
+change given up against running the full budget; the controls stop at a fixed
+well, because a rule that saves two wells is worth nothing if stopping at well
+eight does the same.
+
+Two nutrients, against the 10-experiment budget, 20 seeds:
+
+| rule | wells used | dfold mean | dfold worst | runs losing > 1 |
+|---|---|---|---|---|
+| *control:* always stop at 8 | 8.00 | −0.389 | −2.807 | 3 of 20 |
+| EI < 10⁻⁵ | 8.15 | −0.907 | **−8.009** | 4 of 20 |
+| EI < 10⁻⁶ · f_best | 8.15 | −0.907 | −8.009 | 4 of 20 |
+| no gain for 5 | 8.40 | −0.198 | −2.146 | 2 of 20 |
+| no gain for 8 | 9.95 | +0.007 | 0.000 | 0 of 20 |
+| picks crowded within 0.02, twice | 9.95 | 0.000 | 0.000 | 0 of 20 |
+
+Read the wells column against the worst column. Every EI rule stops at well
+zero on some seed — EI is already under threshold at the first iteration — and
+gives up eight fold change doing it. The two rules that never lose anything
+never fire: they save one well in twenty runs. Nothing adaptive beats the fixed
+control, either; `no gain for 5` spends 8.40 wells to land where "always stop
+at 8" lands. Six nutrients is worse across the board, every rule giving up
+between 0.9 and 3.6 fold change, and the crowding rule never fires at all —
+in six dimensions no pick is ever within 0.05 of a neighbour, so a radius
+tuned on the two-nutrient panel is silently a no-op on the one that matters.
+
+### Why EI cannot answer the question
+
+The direct test. Does EI at a given iteration predict the gain still left on
+the table at full budget?
+
+| | Spearman ρ | p | remaining gain, EI in lowest quartile | otherwise |
+|---|---|---|---|---|
+| two nutrients | +0.001 | 0.99 | +1.917 | +1.270 |
+| six nutrients | **−0.155** | 0.001 | **+2.706** | +1.674 |
+
+No relationship in two nutrients, and a *negative* one in six: when EI is at
+its lowest, there is more left to gain, not less. A stopping rule needs exactly
+the opposite sign.
+
+The mechanism is a mismatch the code already contained without anyone saying
+so. EI is defined against `f_best`, the best **observed** well — which at 5% CV
+is usually a noisy overshoot, and finding 8 is about how readily this pipeline
+mistakes noise for signal. The deliverable is not a well, though: `recommend`
+maximises the **posterior mean**. Late wells rarely beat a lucky reading, so EI
+correctly goes to 10⁻⁷; what they do is sharpen the posterior around the peak,
+which is the thing the run is actually graded on. EI going to zero says the
+plate is unlikely to show a better number. It does not say the model has
+finished learning where the peak is, and those come apart precisely when the
+noise is large relative to what is left to learn.
+
+**So the loop has no stopping rule, deliberately, and this is the measurement
+that says it should not.** If anything the budgets here are tight rather than
+generous: the six-nutrient curve has not flattened at thirty experiments, and
+the two-nutrient worst run does not catch up to the mean until about well
+fifteen. The number worth tuning is the budget, and upward.
+
 ## Quick start
 
 Requires Python 3.12 and [uv](https://docs.astral.sh/uv/).
@@ -1014,7 +1107,19 @@ the optimizer is searching for.
   or starting the optimiser from the previous round's kernel — would test that
   story and might give back the 0.18 fold change it costs.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
-  Improvement) on the same harness.
+  Improvement) on the same harness. Finding 9 sharpens what to look for: EI's
+  magnitude carries no information about how much is left to learn, because it
+  is scored against the best noisy well rather than against the posterior the
+  recommendation comes from. An acquisition function that asks where the
+  *recommendation* would move might, and that is a measurable difference
+  rather than a preference.
+- Size the budget by measurement instead of by round number. 10 experiments in
+  two nutrients and 30 in six were chosen before anything was known; finding 9
+  grades a run after every well and finds both curves still climbing at the
+  budget, with the six-nutrient worst case a fold change and a half below its
+  own mean. The traces to answer this already exist — the question is where
+  the marginal well stops paying for itself, which is the number a lab planning
+  a screen would ask for first.
 - Diversify along the ridge rather than away from it. Finding 6 fitted the
   penalisation radius to the data, got the tightest six-nutrient plate of the
   three strategies, and still lost to naive top-k by 2.1 fold change, because a
