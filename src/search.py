@@ -52,11 +52,22 @@ def maximise(objective, panel, n_candidates=CANDIDATES, n_polish=POLISH_FROM,
     bounds = [tuple(b) for b in panel.bounds]
     top_x, top_score = X[best[0]], scores[best[0]]
 
+    taken = (np.atleast_2d(exclude)
+             if exclude is not None and len(exclude) and exclude_radius > 0
+             else None)
+
     def on_lattice(z):
         """Score a point as it would actually be prepared, not as proposed."""
         prepared = panel.preparable(z.reshape(1, -1))
         if feasible is not None and not bool(np.asarray(feasible(prepared))[0]):
             return np.inf      # minimised, so this is "never go here"
+        if taken is not None and len(_drop_near(prepared, taken, panel,
+                                                exclude_radius)) == 0:
+            # The scan drops excluded candidates, but the polish starts near
+            # them and will walk back onto one given the chance: two wells of
+            # a plate on the same point, which is a well wasted. Honour the
+            # exclusion here too, as the feasibility constraint already is.
+            return np.inf
         return -float(objective(prepared)[0])
 
     for i in best:

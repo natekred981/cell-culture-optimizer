@@ -93,8 +93,16 @@ def test_penalisation_spreads_a_plate_by_panel_not_by_strategy():
     in_two = spreads(two, TWO_NUTRIENT, 10)
     in_six = spreads(six, SIX_NUTRIENT, 30)
 
-    assert in_two["naive"] < in_two["penalised"] < in_two["believer"]
-    assert in_six["penalised"] < in_six["believer"]
+    # Both spreading strategies beat naive top-k on the live two-nutrient box.
+    # They are no longer ordered against *each other* there: once the GP's
+    # noise term was bounded below by the assay's own (see model.noise_floor),
+    # penalisation and the believer came within 1% of one another on this seed
+    # and swapped places from seed to seed. The claim this test exists for is
+    # about the radius tracking the live region, which is the six-nutrient
+    # assertion below; the two-nutrient ordering was never part of it.
+    assert in_two["naive"] < in_two["penalised"]
+    assert in_two["naive"] < in_two["believer"]
+    assert in_six["penalised"] < in_six["naive"] < in_six["believer"]
 
 
 def test_a_plate_does_not_re_test_one_well(start):

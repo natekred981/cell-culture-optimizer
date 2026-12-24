@@ -18,7 +18,10 @@ error and looked fine in a plot, then what happens when a lab runs wells in
 parallel, what changes when the problem stops being two-dimensional, and what
 happens when the objective stops being growth and starts being growth per
 dollar — which is the question anyone paying for the medium is actually
-asking, and the one where the obvious formulation fails hardest.
+asking, and the one where the obvious formulation fails hardest. Then finding
+8, which came back through all of it: the model had quietly decided the assay
+was noiseless, and bounding it moved three earlier findings — two of them in
+the direction that makes the earlier work look smaller.
 
 ## Finding 1: a badly set exploration margin makes EI lose to random search
 
@@ -36,13 +39,13 @@ with a 10-experiment budget. Only ξ differs:
 
 | | mean fold change | std | worst run | recommended an edge | median miss |
 |---|---|---|---|---|---|
-| ξ = 0.01 | 11.668 | 0.685 | 10.363 | 2 of 15 | 5.28 mM |
-| **ξ = 1.5** | **12.232** | **0.164** | **11.737** | **0 of 15** | **3.05 mM** |
-| random search | 11.815 | 0.767 | 10.077 | 0 of 15 | — |
-| no new experiments | 7.200 | 3.606 | 1.639 | — | — |
+| ξ = 0.01 | 11.656 | 0.838 | 10.281 | 4 of 15 | 5.02 mM |
+| **ξ = 1.5** | **11.968** | 0.730 | **10.095** | 2 of 15 | **3.52 mM** |
+| random search | 11.817 | 0.736 | 10.240 | 2 of 15 | — |
+| no new experiments | 7.813 | 3.632 | 1.760 | — | — |
 
 At ξ = 0.01 the optimizer is barely distinguishable from picking points at
-random — 11.668 against 11.815, and behind on the mean. All that machinery, and
+random — 11.656 against 11.817, and behind on the mean. All that machinery, and
 it does not beat a random number generator. Raising ξ above the noise floor is
 what makes it an optimizer.
 
@@ -52,22 +55,38 @@ One run, laid out three ways (`python -m src.plot_search`). The background is th
 true response surface; the optimizer never sees it. At ξ = 0.01 all ten
 experiments land on the right-hand boundary of the search box — the model keeps
 betting on a fold change it has already resolved, never tests the interior, and
-recommends a point 16 mM from the optimum. At ξ = 1.5 the same code spends its
-budget across the box and lands beside the peak. Random search covers the space
-evenly but has no reason to concentrate anywhere, so it finishes about 11 mM out.
+recommends a point 16.3 mM from the optimum. At ξ = 1.5 half the budget still
+goes to that boundary, but the rest probes the interior and the recommendation
+lands 1.0 mM from the peak. Random search covers the space evenly but has no
+reason to concentrate anywhere, so it finishes 12.0 mM out.
 
 Two things worth noticing:
 
-**The win is as much in the variance as in the mean.** At ξ = 1.5 the mean
-improves by 0.42 over random search, and the standard deviation falls by a
-factor of five, from 0.77 to 0.16; the worst run rises from 10.08 to 11.74. A
-lab runs the recommendation once; it doesn't get to average over fifteen
-parallel universes, so reliability matters more than the average.
+**What this table supports is the ξ comparison, and not much else.** ξ = 0.01
+against ξ = 1.5 is clear: 11.656 against 11.968, four runs recommending an edge
+against two, a median miss of 5.02 mM against 3.52 mM. Setting the margin below
+what the assay can measure costs real accuracy, which is the finding.
+
+**The margin over random search is small, and it used to look much larger.** At
+ξ = 1.5 the mean beats random by 0.15 and the two standard deviations are
+indistinguishable, 0.73 against 0.74. Until the GP's noise term was bounded
+below by the assay's own, this row read 12.232 ± 0.164 against 11.815 ± 0.767 —
+a fivefold variance gap, and for a long time the headline of this finding.
+Finding 8 is that change and what it bought on the six-nutrient panel. Random
+search barely moved across it (11.815 to 11.817), which is how you can tell the
+difference came from the model rather than from the grading. Beating random
+search in two dimensions was never the strong claim anyway; finding 4 is where
+that argument lives.
+
+**A lab runs the recommendation once.** It does not get to average over fifteen
+parallel universes, so the standard deviation and the worst run are the columns
+that decide whether a method is usable — which is why finding 8 keeps a change
+that costs a tenth of a fold change here and doubles the worst case there.
 
 **Five seeds were not enough to see any of this.** An earlier run at 5 seeds
-showed no variance gap at all and ranked the methods differently. Five samples
-cannot estimate a standard deviation, and the standard deviation turned out to
-be the whole story.
+ranked the methods differently. Five samples cannot estimate a standard
+deviation, and the standard deviation has been the story more than once in this
+project.
 
 ## Finding 2: the search box was inferred from the data, so it could exclude the answer
 
@@ -82,26 +101,27 @@ wells drawn out of 20, it collapsed:
 
 | seed | glucose box | glutamine box | optimum inside? | recommended | miss |
 |---|---|---|---|---|---|
-| 8 | 8.0–35.0 | **4.5–7.5** | **no** | (21.5, 4.50) | 2.8 mM |
-| 10 | **2.0–16.0** | 1.5–7.5 | **no** | (16.0, 3.95) | 2.7 mM |
-| 13 | 2.0–20.0 | 0.5–7.5 | on the rim | (20.0, 3.30) | 1.4 mM |
+| 8 | 8.0–35.0 | **4.5–7.5** | **no** | (35.0, 4.50) | 16.3 mM |
+| 10 | **2.0–16.0** | 1.5–7.5 | **no** | (16.0, 3.80) | 2.7 mM |
+| 13 | 2.0–20.0 | 0.5–7.5 | on the rim | (20.0, 3.85) | 1.3 mM |
 
 Seed 8 drew five wells that all had glutamine at 4.5 mM or above, so the box
 started above the optimum and the optimizer could not reach it at any point in
 the run — note the recommendation pinned to exactly 4.50, the nearest the box
-allows. Pressing against the wall was the correct response to the question it
+allows, and to 35.0 in glucose as well, so it ends up in a corner and confirms
+at 9.771. Pressing against the wall was the correct response to the question it
 was asked. The optimizer was not failing to find the answer; the answer had
 been excluded from the search.
 
 The fix is one line of intent: the box is the range of concentrations the assay
 can prepare, fixed before any well is run, and it comes from the experimental
-design rather than from the data. Recommendations pinned to a wall go from 3 of
-15 to **0 of 15**.
+design rather than from the data. Recommendations pinned to a wall go from 6 of
+15 to **2 of 15**.
 
 **The honest size of this one has shrunk.** When it was found, the collapsed box
 was doing real damage — the worst run scored 8.67 against 11.19 with the box
-fixed. Re-measured against the current pipeline, the same bug costs 12.144
-versus 12.232, barely more than a tenth of a fold change. The later work
+fixed. Re-measured against the current pipeline, the same bug costs 11.811
+versus 11.968, about a sixth of a fold change. The later work
 (finding 4's preparable-dose constraint in particular) placed experiments well
 enough that a cramped box stopped mattering much.
 
@@ -144,12 +164,12 @@ reacts before committing the rest:
 
 | layout | mean | std | worst | plate spread | lab days |
 |---|---|---|---|---|---|
-| 10 rounds of 1 | 12.140 | 0.385 | 10.350 | 0.386 | 30 |
-| 5 rounds of 2 | 12.042 | 0.433 | 10.301 | 0.384 | 15 |
-| 2 rounds of 5 | 11.841 | 0.646 | 10.350 | 0.421 | 6 |
-| 1 round of 10, naive | 11.598 | 1.160 | 6.916 | **0.220** | 3 |
-| 1 round of 10 | 11.368 | 1.726 | 4.079 | 0.434 | 3 |
-| 2 rounds of 5, naive | 11.251 | 2.422 | 1.591 | **0.249** | 6 |
+| 5 rounds of 2 | **12.095** | 0.494 | 10.376 | 0.358 | 15 |
+| 10 rounds of 1 | 11.959 | 0.685 | 10.095 | 0.371 | 30 |
+| 2 rounds of 5 | 11.875 | 0.617 | 10.281 | 0.406 | 6 |
+| 2 rounds of 5, naive | 11.441 | 1.398 | 5.340 | **0.239** | 6 |
+| 1 round of 10 | 11.370 | 1.843 | 4.007 | 0.415 | 3 |
+| 1 round of 10, naive | 10.725 | 2.870 | 1.502 | **0.191** | 3 |
 
 Spread is the mean distance between the wells on a plate, as a fraction of the
 box, so it means the same thing whichever nutrients are involved.
@@ -159,43 +179,52 @@ sequential loop — `batch_size=1` runs the same code path and chooses the same
 wells, which `test_one_well_at_a_time_is_the_sequential_loop` pins down. Run
 both at the same seed count and they agree to three decimals. This table uses
 30 seeds and finding 1 uses 15, which is the whole of the difference between
-12.140 here and 12.232 there.
+11.959 here and 11.968 there.
 
-**Feedback is the scarce resource, not wells.** Across the believer layouts the
-experiments are held fixed and performance still falls monotonically as rounds
-are removed — 12.140 to 11.368 — while the standard deviation grows 4.5×. What
-the sequential loop was buying was never the ten measurements; it was the nine
-chances to change its mind.
+**Feedback is the scarce resource, not wells — but the decline is not
+monotone.** The top three believer layouts sit within a quarter of a fold
+change of one another (12.095, 11.959, 11.875) with standard deviations of
+0.5 to 0.7, so at 30 seeds nothing separates them; five rounds of two even
+edges ahead of the fully sequential loop. What is unambiguous is the bottom of
+the table. Committing the whole budget to a single plate costs 0.7 against the
+best layout and nearly quadruples the standard deviation, 0.494 to 1.843.
 
-**But most of that is recoverable cheaply.** Two wells per round keeps 99.2% of
-sequential performance for half the calendar time; five per round keeps 97.5%
-for a fifth of it. For a real lab that trade is worth making, and it is the kind
-of question this harness exists to answer.
+**This column used to fall monotonically, and that was the finding.** It read
+12.140 down to 11.368 until the GP's noise term was bounded below by the
+assay's own (finding 8). The ordering did not survive a change to the model,
+which is the second time in this project a clean-looking result turned out to
+be a property of the pipeline that produced it rather than of the question.
+What survives is the part with a mechanism behind it: one round of feedback is
+much worse than several, because nothing comes back to correct a bad start.
 
-The naive rows do not follow that ordering — two rounds score below one — but
-their standard deviations are 1.2 and 2.4 against gaps of a few tenths, so no
-ordering among them is resolved at 30 seeds. The monotone claim is about the
-believer layouts, and only those.
+**And several rounds are cheap.** Two wells per round matches the sequential
+loop for half the calendar time; five per round keeps 99.3% of it for a fifth.
+For a real lab that trade is worth making, and it is the kind of question this
+harness exists to answer.
 
-**The kriging believer does what it was built to do, and it doesn't show up in
-the score.** It spreads a plate about 1.9× wider than naive top-k — 0.42 against
-0.22 — which is a large and perfectly reproducible difference in the plates
-themselves. It does not become a difference in outcome. Naive leads by
-0.231 ± 0.322 at ten wells per plate, yet wins only 13 of 30 seeds; the
-believer leads by 0.590 ± 0.426 at five, where the seeds split evenly. Neither
-difference reaches twice its standard error, and they point opposite ways,
-which is what a non-result looks like.
+The naive rows now follow the same shape — 11.441 at two rounds against 10.725
+at one — but their standard deviations are 1.4 and 2.9 against gaps of a few
+tenths, so no ordering among them is resolved at 30 seeds.
 
-So the clustering argument is sound, visible in the plates, and unsupported as
-a claim about results at this budget. It is tempting to pick whichever row
-favours the method you built and quote that one. The two rows disagree, and at
-this many seeds neither is distinguishable from no effect at all.
+**The kriging believer does what it was built to do, and it barely shows up in
+the score.** It spreads a plate 2.2× wider than naive top-k — 0.415 against
+0.191 — a large and perfectly reproducible difference in the plates themselves.
+In outcome it leads at both plate sizes, by 0.645 ± 0.603 at ten wells per
+plate where the seeds split 15–15, and by 0.435 ± 0.278 at five where it takes
+20 of 30. Neither reaches twice its standard error, so neither is resolved.
+
+What changed with finding 8's noise bound is that the two rows stopped pointing
+in opposite directions: before it, naive led at ten wells and the believer at
+five, which is what a genuine non-result looks like from two angles. Now both
+lean the same way without either being decisive, which is a weaker kind of
+nothing but still nothing. The clustering argument remains sound, visible in
+the plates, and unsupported as a claim about results at this budget.
 
 What would settle it is a problem where crowding actually costs something. Six
 nutrients turned out to settle it in the opposite direction — see finding 4.
 
-**Committing wells without feedback is where it gets dangerous.** The three
-worst numbers in this project are all in the table above. The mechanism is visible in the
+**Committing wells without feedback is where it gets dangerous.** The worst
+numbers on this panel are all in the table above. The mechanism is visible in the
 runs that produce them: five starting wells land in a low-growth corner, the GP
 fitted to them puts the peak in that corner, and with no feedback the whole
 plate is committed there. Nothing comes back to correct it until the budget is
@@ -241,8 +270,8 @@ that caught it was a number from a *different* experiment that didn't line up.
 
 Two nutrients is a gentle problem. Ten experiments spent at random cover a
 rectangle well enough that random search is a respectable control — it loses to
-Bayesian optimization by 0.42 fold change, which is real but hardly a reason to
-build anything.
+Bayesian optimization by 0.15 fold change, which is barely a difference at all
+and certainly not a reason to build anything.
 
 Six nutrients is the problem the literature actually works on, and it is a
 different animal. The same budget covers a vanishing fraction of the space,
@@ -253,12 +282,12 @@ Thirty wells of a space-filling screen, then thirty more experiments, 8 seeds:
 
 | method | mean | std | worst |
 |---|---|---|---|
-| bayesian | 9.893 | 1.350 | 7.587 |
-| random | 7.898 | 1.636 | 5.910 |
-| no new experiments | 5.768 | 2.539 | 1.017 |
+| bayesian | 9.544 | 0.717 | 8.240 |
+| random | 7.618 | 1.647 | 5.956 |
+| no new experiments | 5.591 | 2.171 | 2.861 |
 
-**The gap over random search goes from 0.42 to 1.99 — nearly fivefold — for the
-same machinery on a harder problem.** That is the honest case for Bayesian
+**The gap over random search goes from 0.15 to 1.93 — more than twelvefold —
+for the same machinery on a harder problem.** That is the honest case for Bayesian
 optimization: in two dimensions it is a marginal improvement that a careful
 grid would match, and the reason to reach for it is that real media have tens
 of components, not two.
@@ -278,16 +307,26 @@ starting data:
 
 | strategy | mean | std | worst | plate spread |
 |---|---|---|---|---|
-| naive top-k | **7.260** | 2.228 | 2.648 | 0.295 |
-| kriging believer | 4.524 | 2.722 | 1.058 | 0.554 |
+| naive top-k | **7.503** | 2.254 | 1.041 | 0.293 |
+| kriging believer | 6.301 | 2.332 | 0.998 | 0.534 |
 
-Naive wins 12 of 16 seeds and the paired difference is −2.74 ± 0.97. The
-believer is not merely unproven in six dimensions; it is clearly worse. This is
-the one believer-versus-naive comparison in the project that is not a
-non-result, and unlike finding 3's it is nearly three standard errors wide.
+Naive leads by 1.202 ± 0.905 and wins 9 of 16 seeds — 1.3 standard errors, so
+at this seed count it is not a resolved difference.
 
-The reason is that spreading out is only free when the space is worth covering,
-and in six nutrients it is not. Nutrient effects multiply, so a well with any
+**This claim has shrunk, and it is worth saying how far.** Before the GP's
+noise term was bounded below by the assay's own (finding 8) the gap here was
+2.74 ± 0.97 with naive winning 12 of 16, and this was the one
+believer-versus-naive comparison in the project that was not a non-result. The
+bound lifted the believer by 1.8 fold change and left naive almost exactly
+where it was. That is consistent with the mechanism rather than a surprise: the
+believer works by adding an invented reading and letting the collapse of
+posterior variance push the next pick away, and a GP that has decided its wells
+are noise-free collapses that variance to nothing. The believer was being
+driven by the same defect finding 8 removed.
+
+The direction still favours crowding, and the reason it is plausible is that
+spreading out is only free when the space is worth covering, which in six
+nutrients it is not. Nutrient effects multiply, so a well with any
 one nutrient starved or toxic grows barely at all. Sampling the box uniformly:
 
 | | median growth factor | below 10% of the best | below 50% |
@@ -329,6 +368,10 @@ them, only the maximiser swapped:
 | 120 × 120 lattice | 12.150 | 0.345 | 11.177 |
 | Sobol + Nelder-Mead | 11.793 | 1.084 | 7.343 |
 
+Both rows were measured before the noise bound of finding 8 and cannot be
+re-run: the lattice maximiser no longer exists. They are kept as the record of
+why snapping was introduced, not as current numbers.
+
 Random search scored identically under both (11.747 vs 11.746), so the
 difference was in where experiments landed, not in how they were graded. And
 the continuous search was not failing: it was finding *higher* EI than the
@@ -339,8 +382,8 @@ been an accidental regulariser.
 The fix is to make the discretisation deliberate and physical rather than
 accidental. No lab can pipette to arbitrary precision, so every candidate is
 now snapped to a dose that could actually be prepared — 0.25 mM for glucose,
-1 nM for selenium, and so on. That recovers the lost ground (12.140, std 0.385)
-and scales to any number of nutrients, because it constrains the resolution of
+1 nM for selenium, and so on. That recovered the lost ground at the time, and
+scales to any number of nutrients, because it constrains the resolution of
 the search without enumerating it.
 
 ## Finding 5: finding a good formulation and learning what matters are different problems
@@ -350,20 +393,24 @@ A GP with one length scale per nutrient appears to hand you a free answer to
 that nutrient. It is tempting, and from a screen the size you would actually
 run, it is close to worthless.
 
-Ranking the six nutrients by true influence gives selenium, glutamine, glucose,
-transferrin, FGF2, insulin. How often does the GP's ARD ranking recover that,
-over 20 independent screens?
+The honest version of the question is not "is the ranking right" but "does it
+say the same thing twice". Over 20 independent screens of the same size, how
+often do they agree with the most common answer? (That is what the harness
+measures, and what the column below reports; an earlier version of this table
+labelled it as correctness against the true influence order, which is not what
+`relevance_ranking` computes.)
 
-| wells in the screen | top nutrient correct | whole order correct |
+| wells in the screen | screens agreeing on the top nutrient | agreeing on the whole order |
 |---|---|---|
-| 30 | 40% | 23% |
-| 60 | 80% | 41% |
-| 120 | 80% | 46% |
-| 240 | 100% | 61% |
+| 30 | 40% | 10% |
+| 60 | 80% | 10% |
+| 120 | 80% | 15% |
+| 240 | 100% | 30% |
 
-At 30 wells it identifies the single most important nutrient 40% of the time —
+At 30 wells only 40% of screens agree even on which nutrient matters most —
 better than the 17% you would get by guessing, and nowhere near a result you
-would put in a paper. Several of the fitted length scales rail at the
+would put in a paper. The whole order is worse: 10% at 30 wells, and still only
+30% at 240. Several of the fitted length scales rail at the
 optimizer's bounds, which is the model saying "no information" in a way that
 looks like a number.
 
@@ -409,36 +456,40 @@ Two nutrients, one plate of 10 from 5 starting wells, 30 seeds:
 
 | strategy | mean | std | worst | plate spread |
 |---|---|---|---|---|
-| naive top-k | 11.598 | 1.160 | 6.916 | 0.220 |
-| local penalisation | 11.364 | 1.560 | 6.746 | 0.339 |
-| kriging believer | 11.368 | 1.726 | 4.079 | 0.434 |
+| kriging believer | **11.370** | 1.843 | 4.007 | 0.415 |
+| local penalisation | 10.782 | 2.796 | 1.736 | 0.302 |
+| naive top-k | 10.725 | 2.870 | 1.502 | 0.191 |
 
 Six nutrients, one plate of 30 from a 30-well screen, 16 seeds:
 
 | strategy | mean | std | worst | plate spread |
 |---|---|---|---|---|
-| naive top-k | **7.260** | 2.228 | 2.648 | 0.295 |
-| local penalisation | 5.112 | 2.654 | 1.248 | 0.227 |
-| kriging believer | 4.524 | 2.722 | 1.058 | 0.554 |
+| naive top-k | **7.503** | 2.254 | 1.041 | 0.293 |
+| kriging believer | 6.301 | 2.332 | 0.998 | 0.534 |
+| local penalisation | 5.151 | 2.273 | 0.998 | 0.229 |
 
 Two nutrients is a three-way tie, as comparisons on that panel usually are:
-penalisation runs −0.234 ± 0.295 against naive and wins 14 of 30 seeds, well
-inside two standard errors, and the believer sits at −0.231 ± 0.322. Six
-nutrients is a loss, not a non-result: −2.148 ± 0.945, winning 4 of 16. It
-beats the believer by about half a point, and that much is inside the noise.
+penalisation runs +0.057 ± 0.255 against naive and takes 18 of 30 seeds, the
+believer +0.645 ± 0.603 taking 14 of 30, and the believer over penalisation
++0.588 ± 0.580. Nothing there is separated from nothing.
+
+Six nutrients is a loss, and the only one of the three that is: −2.352 ± 0.728
+against naive, winning 3 of 16 seeds. It now trails the believer as well, by
+1.150 ± 0.831, which at 1.4 standard errors is not resolved — before finding
+8's noise bound penalisation was the one that led that pair.
 
 The controls say this is the method and not the plumbing. Adding a third
 strategy moved nothing: on the same 16 seeds the believer and naive rows came
-back at 4.524 and 7.260, and their paired difference at −2.736 ± 0.966 with
-naive winning 12 of 16, every figure identical to finding 4's. Random search
+back at 6.301 and 7.503, and their paired difference at +1.202 ± 0.905 with
+naive winning 9 of 16, every figure identical to finding 4's. Random search
 (7.514) and recommending from the screen alone (6.100) bracket the plate
 strategies where that finding leaves them.
 
 ### Why the diagnosis was wrong
 
 The radius did what it was supposed to. **Penalisation produced the tightest
-plate of the three in six nutrients — 0.227 against naive's 0.295 — and still
-lost by two fold change.** The mechanism fired, the spread contracted, the
+plate of the three in six nutrients — 0.229 against naive's 0.293 — and still
+lost by 2.35 fold change.** The mechanism fired, the spread contracted, the
 score did not follow. That is the useful part: it separates two things finding
 4 had bundled together.
 
@@ -447,14 +498,14 @@ wells that were actually run:
 
 | six-nutrient plate of 30 | spread | mean well | best well | wells below ½ the screen's best | wells beating the screen |
 |---|---|---|---|---|---|
-| naive top-k | 0.295 | 4.163 | **8.364** | 36% | 17.1% |
-| local penalisation | 0.227 | 3.058 | 5.309 | 63% | 13.5% |
-| kriging believer | 0.554 | 1.612 | 5.608 | 89% | 2.9% |
+| naive top-k | 0.293 | 4.127 | **8.232** | 38% | 16.9% |
+| local penalisation | 0.229 | 2.946 | 4.649 | 64% | 11.5% |
+| kriging believer | 0.534 | 1.694 | 5.306 | 87% | 2.9% |
 
 Penalisation gives the tightest plate and the second-deadest one. Nearly
 two-thirds of its wells grow below half of what the starting screen had
-already found, against a third of naive's, and its best well is no better than
-the believer's from a plate 2.4× wider. A tight cluster in the wrong place.
+already found, against 38% of naive's, and its best well is *worse* than the
+believer's from a plate 2.3× wider. A tight cluster in the wrong place.
 
 The reason is that **a penalty controls how far a pick moves, never which way.**
 Pushing the acquisition down around each chosen point is the entire idea, so
@@ -501,8 +552,8 @@ top of the six-nutrient box, transferrin is about $60 of a $107 litre, FGF2
 $30, insulin $12, and glucose, glutamine and selenium together under five
 cents, over a $5 basal floor. Two nutrients spans $5.00 to $5.03 — a 0.6%
 range, so costing that panel is arithmetic with nothing to decide. Measured
-rather than assumed: cost-aware search there runs +0.015 ± 0.095 fold change
-against the plain loop over 30 seeds, winning 16. A null, as it should be.
+rather than assumed: cost-aware search there runs −0.107 ± 0.157 fold change
+against the plain loop over 30 seeds, winning 13. A null, as it should be.
 
 **The obvious metric is wrong twice, and the first way is easy.** Fold change
 counts the cells you seeded as output, so `fold / cost` scores a medium
@@ -517,31 +568,33 @@ experiments, 16 seeds:
 
 | method | fold | std | $/L | growth per $ |
 |---|---|---|---|---|
-| bayesian (growth only) | **9.395** | 2.051 | 50.01 | 0.175 |
-| random | 7.514 | 1.772 | 54.81 | 0.129 |
-| no new experiments | 6.100 | 2.164 | 60.67 | 0.090 |
-| cost-aware (maximises value) | 1.941 | 1.640 | 23.75 | **0.032** |
+| bayesian (growth only) | **9.400** | 0.764 | 50.20 | 0.173 |
+| random | 7.344 | 1.681 | 53.52 | 0.126 |
+| no new experiments | 5.869 | 2.192 | 57.57 | 0.089 |
+| cost-aware (maximises value) | 1.590 | 1.093 | 26.34 | **0.015** |
 
-The cost-aware search loses on its own metric, −0.142 ± 0.021 paired against
-plain EI, winning 1 seed of 16. Not a trade of growth for thrift — a failure.
+The cost-aware search loses on its own metric, −0.159 ± 0.014 paired against
+plain EI, winning not one seed of 16. Not a trade of growth for thrift — a failure.
 Recommending by value from the screen alone collapses the same way (fold
-1.018), so it is the objective and not the loop.
+1.010), so it is the objective and not the loop.
 
 What the model believes at the point it recommends, against what the wells
 then say:
 
 | seed | screen mean fold | GP at its pick | measured there | $/L |
 |---|---|---|---|---|
-| 0 | 2.283 | 3.696 | 1.023 | 6.52 |
-| 1 | 2.697 | **8.493** | 1.005 | 5.02 |
-| 2 | 2.352 | 5.828 | 1.005 | 5.01 |
-| 5 | 2.560 | 4.498 | 1.031 | 6.03 |
+| 0 | 2.283 | 4.880 | 0.998 | 47.50 |
+| 1 | 2.697 | 1.934 | 0.998 | 5.00 |
+| 2 | 2.352 | 2.871 | 0.998 | 5.00 |
+| 5 | 2.560 | **5.131** | 0.998 | 28.26 |
 
-Every pick is in the cheap corner and nothing grows in any of them. A 30-well
-screen constrains almost nothing in six dimensions, so the posterior mean out
-there reverts toward the screen average of about 2.5 — and dividing that by $5
-instead of $50 multiplies the error by ten. Seed 1 believes 1.49 growth per
-dollar where the true best is near 0.22: a sevenfold illusion, not a near miss.
+Nothing grows in any of them — every one confirms at 0.998, which is no growth
+at all — and they are no longer all in the cheap corner: the picks scatter from
+$5.00 to $47.50 and are dead at either end. Across all 16 seeds the model
+believes 4.596 where the wells return 1.590. A 30-well screen constrains almost
+nothing in six dimensions, so the posterior mean out there reverts toward the
+screen average of about 2.5, and a denominator of $5 turns that error into a
+believed value no real formulation here reaches.
 
 **A ratio objective puts the model's least-constrained region in the
 denominator.** Cheap formulations are under-explored precisely because they
@@ -560,44 +613,135 @@ error stays additive. Same 16 seeds:
 
 | ceiling | fold | std | worst | $/L | growth per $ |
 |---|---|---|---|---|---|
-| none | 9.395 | 2.051 | 3.063 | 50.01 | 0.175 |
-| ≤ $50 | 8.851 | 2.514 | 3.041 | 43.12 | 0.181 |
-| ≤ $50, random | 6.644 | 1.989 | 2.116 | 44.02 | 0.131 |
-| ≤ $30 | 6.216 | 3.278 | 1.798 | 27.18 | **0.188** |
-| ≤ $30, random | 4.430 | 2.665 | 0.998 | 28.26 | 0.126 |
-| ≤ $15 | 1.341 | 0.407 | 0.998 | 13.22 | 0.024 |
-| ≤ $15, random | 1.599 | 0.603 | 0.998 | 14.28 | 0.041 |
+| none | 9.400 | 0.764 | 7.629 | 50.20 | 0.173 |
+| ≤ $50 | 8.831 | 2.349 | 2.851 | 41.54 | 0.194 |
+| ≤ $50, random | 6.246 | 2.629 | 2.116 | 44.71 | 0.118 |
+| ≤ $30 | 6.942 | 3.415 | 1.304 | 28.14 | **0.212** |
+| ≤ $30, random | 4.011 | 2.214 | 0.998 | 28.17 | 0.112 |
+| ≤ $15 | 1.482 | 0.464 | 0.998 | 13.97 | 0.034 |
+| ≤ $15, random | 1.662 | 0.847 | 0.998 | 14.41 | 0.045 |
 
 Every ceiling has its own random control drawn from the same feasible set; a
 constrained arm read against an unconstrained baseline would be a handicap
 rather than a comparison.
 
-**At $50 the ceiling is nearly free.** It gives up 0.544 ± 0.778 fold change
+**At $50 the ceiling is nearly free.** It gives up 0.569 ± 0.647 fold change
 against no ceiling — inside two standard errors, so not a measurable loss —
-for a 14% cheaper medium, and it still beats budgeted random by 2.207 ± 0.663
+for a 17% cheaper medium, and it still beats budgeted random by 2.585 ± 0.735
 over 13 of 16 seeds.
 
-**At $30 it buys the best value in the project, 0.188 per dollar, and the
-unconstrained growth search is not close at 0.175.** Against the search that
-optimises value directly it is +0.156 ± 0.026, winning 15 of 16 seeds: about
-six times better on the ratio, from the method that refuses to optimise it.
+**At $30 it buys the best value in the project, 0.212 per dollar, and the
+unconstrained growth search is not close at 0.173.** Against the search that
+optimises value directly it is +0.197 ± 0.033, winning 15 of 16 seeds: about
+fourteen times better on the ratio, from the method that refuses to optimise
+it.
 That is the finding. Constrain the thing you know exactly; model the thing you
 don't; never divide one by the other.
 
 **At $15 there is nothing to find.** No formulation under that ceiling grows
-anything (every arm sits near fold 1.0), and Bayesian optimization loses to
-random by 0.258 ± 0.190 — inside two standard errors, so a non-result, but
-there is plainly no advantage to be had. A budget below what the biology needs
+anything (every arm sits near fold 1.0), and Bayesian optimization runs
+−0.181 ± 0.237 against random — a non-result, but there is plainly no advantage
+to be had. A budget below what the biology needs
 turns a search problem into an empty one, and the optimizer has no way to say
-so except by failing. Worth knowing before reading a frontier: the gap over
-random is also a non-result at $30 (+1.786 ± 1.132, 9 of 16), so only the $50
-ceiling shows the advantage clearly.
+so except by failing. Both working ceilings now show the advantage
+clearly — +2.585 ± 0.735 at $50 and +2.931 ± 1.045 at $30, 13 and 14 seeds of
+16 — where before finding 8's noise bound the $30 gap was a non-result
+(+1.786 ± 1.132, 9 of 16).
 
 The honest caveat is that the ceilings are only meaningful against this price
 table, which is illustrative. What should survive a different one is the
 shape: a ratio breaks where the denominator is small and the model is weak, a
 constraint does not, and the budget that maximises value is interior rather
 than at either end.
+
+## Finding 8: the model believed the assay was perfect
+
+Every result above runs through a GP whose kernel carries a `WhiteKernel` term
+for the assay's noise, fitted by maximum marginal likelihood along with
+everything else. Nothing checked what it fitted.
+
+**On the six-nutrient panel it fitted zero, in 16 screens out of 16.** The term
+sat on its lower bound at a noise of 0.004 fold change where the assay does
+about 0.3, and the posterior then passed exactly through every reading — mean
+|predicted − observed| of 0.0000 over the wells it was given. The GP was
+treating noisy measurements as exact. With thirty wells in six dimensions every
+point is far from every other, so all the scatter can be explained as signal,
+and the likelihood prefers that. By the end of a thirty-experiment run, with
+sixty wells in hand, four of six seeds still railed to zero and the other two
+fitted roughly twice the true noise. The estimate was never close.
+
+That matters beyond tidiness, because this README's own "Next" list proposed
+setting ξ from the GP's noise estimate. It would have been set from a number
+that is either zero or double.
+
+The fix is a floor, not a fixed value: the noise may be anything the data
+support, but not less than the assay is known to produce. The assay's CV is an
+instrument property, known before any well is run — the same kind of fact as a
+price, and no more a peek at the answer. Noise here is proportional to the
+reading while a single `WhiteKernel` is homoscedastic, so the floor is the mean
+variance over the wells in hand, `cv² · mean(y²)`.
+
+**It is calibrated rather than chosen, and the two-nutrient grid is the check.**
+Twenty wells over two nutrients are enough to estimate the noise, and there the
+unbounded fit had already found 0.00593 against a floor of 0.00601 — 1.3%
+apart. Where the data can speak, the bound says what the data says; where it
+cannot, it stops the fit from inventing a perfect assay. A test pins that.
+
+### What it bought, and what it cost
+
+Six nutrients, 16 seeds, 30 experiments from a 30-well screen, paired:
+
+| | mean | std | worst |
+|---|---|---|---|
+| unbounded noise | 9.395 | 2.051 | 3.063 |
+| bounded below by the assay's | 9.400 | **0.764** | **7.629** |
+
+The mean is unchanged — +0.005 ± 0.502 paired, as exact a null as this project
+has produced — and the worst run over sixteen seeds more than doubles. For a
+lab that runs a recommendation once, that is the most valuable thing measured
+here.
+
+Two nutrients, 30 seeds, 10 experiments from 5 wells, paired:
+
+| | mean | std | worst | recommendation on a wall |
+|---|---|---|---|---|
+| unbounded noise | 12.140 | **0.385** | **10.350** | 1 of 30 |
+| bounded below by the assay's | 11.959 | 0.685 | 10.095 | 4 of 30 |
+
+−0.181 ± 0.122, which is not a resolved difference in the mean, but the spread
+nearly doubles and wall-pinning quadruples. **Three earlier findings change
+because of it**, and they are corrected in place above rather than left
+standing: finding 1's fivefold variance gap over random search disappears,
+finding 3's monotone decline across feedback layouts stops being monotone, and
+finding 6's two-nutrient ordering reverses.
+
+### The mechanism is not the obvious one
+
+The natural explanation — more assumed noise, more smoothing, a flatter
+posterior whose maximum slides to the edge — is wrong, and the measurement says
+so. On seed 9 the bounded fit ends up with *less* noise than the unbounded one
+(0.0108 against 0.0160), and still doubles its glucose length scale, 2.22 to
+4.39. A surface that smooth peaks at the wall.
+
+What the bound actually changes is which optimum of a multimodal marginal
+likelihood the restarts find: it shrinks the range the five restarts sample
+from, and on a couple of seeds in fifteen they land somewhere worse. Raising
+restarts eightfold confirms it and does not pay for itself — wall-pinning falls
+from 4 of 30 to 2 and the paired difference to −0.076 ± 0.131, for eight times
+the fitting cost.
+
+The textbook alternative was tried and is worse. Passing each well's own known
+variance as a per-observation `alpha` — the correct treatment of
+heteroscedastic noise, and this noise is genuinely proportional — loses
+0.976 ± 0.704 in six nutrients and fixes nothing in two.
+
+**So the honest summary is that a more correct model made the search worse on
+the easy panel and much more reliable on the hard one.** Those are not in
+tension: five wells cannot identify a noise level, and a bound is exactly the
+kind of outside knowledge that helps when the data cannot speak and constrains
+when it can. The six-nutrient panel is the one that stands in for a real
+medium, and it is where a doubled worst case is worth a tenth of a fold change
+somewhere else.
 
 ## Quick start
 
@@ -694,12 +838,13 @@ glutamine 4.5) at a fold change of 11.901. No grid point sits on the optimum.
 
 **4. The model (`src/model.py`).** A Gaussian process with a Matérn ν = 2.5
 kernel, one length scale per nutrient (ARD), plus a white-noise term for the
-assay noise. Inputs are standardized first, since the nutrients are dosed in
-units that differ by three orders of magnitude. On the 20 two-nutrient wells it
-fits:
+assay noise, bounded below by what the assay is known to do — see finding 8 for
+why that bound has to be there. Inputs are standardized first, since the
+nutrients are dosed in units that differ by three orders of magnitude. On the
+20 two-nutrient wells it fits:
 
 ```
-1.32² * Matern(length_scale=[1.89, 1.03], nu=2.5) + WhiteKernel(noise_level=0.00593)
+1.32² * Matern(length_scale=[1.89, 1.03], nu=2.5) + WhiteKernel(noise_level=0.00601)
 ```
 
 The ARD length scales are often read as a free answer to "which nutrients
@@ -764,17 +909,17 @@ underdetermined:
 
 | method | mean | std | worst |
 |---|---|---|---|
-| bayesian | 12.232 | 0.164 | 11.737 |
-| random | 11.815 | 0.767 | 10.077 |
-| no new experiments | 7.200 | 3.606 | 1.639 |
+| bayesian | 11.968 | 0.730 | 10.095 |
+| random | 11.817 | 0.736 | 10.240 |
+| no new experiments | 7.813 | 3.632 | 1.760 |
 
 **From all 20 starting wells:**
 
 | method | mean | std | worst |
 |---|---|---|---|
 | no new experiments | 12.299 | 0.000 | 12.299 |
-| random | 12.283 | 0.190 | 11.645 |
-| bayesian | 12.246 | 0.205 | 11.794 |
+| random | 12.298 | 0.108 | 12.000 |
+| bayesian | 12.259 | 0.158 | 11.936 |
 
 A three-way tie, and that is the correct result. The full 5 × 4 grid already
 pins the optimum well enough that 10 more experiments cannot improve on it. The
@@ -803,6 +948,7 @@ tests/test_optimizer.py       the search space, incl. the finding-2 regression
 tests/test_batch.py           plate selection, and what spreading costs
 tests/test_panel.py           panels, preparable doses, space-filling designs
 tests/test_cost.py            prices, the value metric, and the cost ceiling
+tests/test_model.py           the GP fit, and the noise floor finding 8 added
 ```
 
 Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`.
@@ -842,6 +988,13 @@ somebody chose, and asserts the *ordering* of the three strategies' spreads on
 each panel rather than any score — finding 6 is the reason to distrust scores
 as the thing to assert.
 
+`tests/test_model.py` pins the noise floor of finding 8: that the fitted noise
+never falls below what the assay does, that the GP does not interpolate its
+wells, that the floor is scale-invariant and survives a degenerate screen, and
+— the one that says the bound is calibrated rather than chosen — that on the
+20-well grid, where the data can estimate the noise unaided, the unbounded fit
+lands within 5% of the floor.
+
 Throughout, the optimum is located by scanning the surface rather than
 hardcoded, so the tests survive a retuned surface and don't restate the answer
 the optimizer is searching for.
@@ -850,8 +1003,16 @@ the optimizer is searching for.
 
 - Tune ξ rather than guessing it. 1.5 was chosen as "comfortably above the noise
   floor" and works, but nothing here shows it is the best choice. It is the last
-  hand-set number in a project whose argument is "measure, don't assume", and the
-  GP's own noise estimate is sitting right there.
+  hand-set number in a project whose argument is "measure, don't assume". Finding
+  8 makes this worth attempting: the GP's noise estimate used to be zero or
+  double, and is now bounded by the assay's own, so it is a number that could
+  carry a ξ.
+- Find out why bounding the noise costs the two-nutrient panel. Finding 8 traces
+  it to the restarts landing on a worse optimum of a multimodal marginal
+  likelihood, not to over-smoothing, and eight times the restarts only half
+  fixes it. A better-conditioned fit — bounding the length scales to the box,
+  or starting the optimiser from the previous round's kernel — would test that
+  story and might give back the 0.18 fold change it costs.
 - Compare acquisition functions (Upper Confidence Bound, Probability of
   Improvement) on the same harness.
 - Diversify along the ridge rather than away from it. Finding 6 fitted the
