@@ -800,9 +800,10 @@ zero on some seed — EI is already under threshold at the first iteration — a
 gives up eight fold change doing it. The two rules that never lose anything
 never fire: they save one well in twenty runs. Nothing adaptive beats the fixed
 control, either; `no gain for 5` spends 8.40 wells to land where "always stop
-at 8" lands. Six nutrients is worse across the board, every rule giving up
-between 0.9 and 3.6 fold change, and the crowding rule never fires at all —
-in six dimensions no pick is ever within 0.05 of a neighbour, so a radius
+at 8" lands. Six nutrients is worse across the board, every rule that fires
+giving up between 0.9 and 2.5 fold change, and the crowding rule never fires
+at all —
+in six dimensions no pick is ever within 0.02 of a neighbour, so a radius
 tuned on the two-nutrient panel is silently a no-op on the one that matters.
 
 ### Why EI cannot answer the question
@@ -877,7 +878,8 @@ uv run pytest
 this is only needed after changing the simulator. `optimizer` runs the sequential
 loop once and prints each experiment it chooses. `batch` runs the same budget as
 plates of various sizes. `evaluation` runs every comparison in this README,
-including the six-nutrient one, and takes about ten minutes.
+including the six-nutrient one and finding 9's learning curves, and takes
+about half an hour.
 
 ## How it works
 
@@ -1042,6 +1044,7 @@ tests/test_batch.py           plate selection, and what spreading costs
 tests/test_panel.py           panels, preparable doses, space-filling designs
 tests/test_cost.py            prices, the value metric, and the cost ceiling
 tests/test_model.py           the GP fit, and the noise floor finding 8 added
+tests/test_evaluation.py      the harness's blindness, and the learning curve
 ```
 
 Dependencies are declared in `pyproject.toml` and pinned in `uv.lock`.
@@ -1088,6 +1091,14 @@ wells, that the floor is scale-invariant and survives a degenerate screen, and
 20-well grid, where the data can estimate the noise unaided, the unbounded fit
 lands within 5% of the floor.
 
+`tests/test_evaluation.py` guards the constraint the whole project rests on,
+and does it by reading the module rather than its output: `src/evaluation.py`
+must not import the simulator or name a peak. That one is asserted statically
+because a leaking harness is the single failure here that no result would
+reveal — it does not break anything, it flatters everything. The rest pin
+finding 9's accounting, including the off-by-one that credits an EI stopping
+rule with a well it never ran.
+
 Throughout, the optimum is located by scanning the surface rather than
 hardcoded, so the tests survive a retuned surface and don't restate the answer
 the optimizer is searching for.
@@ -1117,9 +1128,9 @@ the optimizer is searching for.
   two nutrients and 30 in six were chosen before anything was known; finding 9
   grades a run after every well and finds both curves still climbing at the
   budget, with the six-nutrient worst case a fold change and a half below its
-  own mean. The traces to answer this already exist — the question is where
-  the marginal well stops paying for itself, which is the number a lab planning
-  a screen would ask for first.
+  own mean. `evaluation.learning_curve` already produces the traces — the
+  question is where the marginal well stops paying for itself, which is the
+  number a lab planning a screen would ask for first.
 - Diversify along the ridge rather than away from it. Finding 6 fitted the
   penalisation radius to the data, got the tightest six-nutrient plate of the
   three strategies, and still lost to naive top-k by 2.1 fold change, because a

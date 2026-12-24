@@ -13,12 +13,15 @@ Run: python -m src.evaluation
 
 import numpy as np
 import pandas as pd
+from scipy.stats import spearmanr
 
+from src.acquisition import XI
 from src.batch import run_batch_optimization
 from src.model import DATA, fit_gp, length_scales
-from src.optimizer import (recommend, run_budgeted_optimization,
+from src.optimizer import (acquisition, recommend, run_budgeted_optimization,
                            run_cost_optimization, run_optimization)
 from src.panel import SIX_NUTRIENT, TWO_NUTRIENT
+from src.search import maximise
 
 CONFIRM_WELLS = 30
 CONFIRM_SEED = 10_000  # kept well away from the per-run seeds
@@ -286,6 +289,195 @@ def compare_cost_objectives(panel=SIX_NUTRIENT, n_start_wells=30, budget=30,
     return pd.DataFrame(rows)
 
 
+# Finding 9. Every other comparison here grades a run once, at the end, which
+# cannot distinguish "the budget was enough" from "the budget was spent long
+# after it stopped mattering". These grade after every single well.
+#
+# The budgets run past what the rest of the README spends -- 20 against 10, 30
+# against 30 -- because the question is partly whether the budget is big
+# enough, and a curve that stops where the budget stops cannot answer it.
+# `budget` is what the rest of the README spends on that panel, and so what a
+# stopping rule has to beat; `marks` are the rows finding 9 prints.
+CURVE_CONFIGS = (
+    dict(run=dict(panel=TWO_NUTRIENT, n_start_wells=5, n_iterations=20,
+                  seeds=range(20)),
+         budget=10, marks=(0, 4, 6, 8, 10, 15, 20)),
+    dict(run=dict(panel=SIX_NUTRIENT, n_start_wells=30, n_iterations=30,
+                  seeds=range(16)),
+         budget=30, marks=(0, 5, 10, 15, 20, 25, 30)),
+)
+
+
+def learning_curve(panel=TWO_NUTRIENT, n_start_wells=5, n_iterations=20,
+                   seeds=range(20)):
+    """Grade the recommendation after every well, not just at the end.
+
+    Returns one row per (seed, iteration), carrying both halves of the
+    stopping question: what the loop could see at the time -- the acquisition
+    maximum it was choosing on, the best fold change in hand, how close the
+    pick landed to a well already run -- and what that well was actually
+    worth, which is the blind grade of the recommendation the run would have
+    produced had it stopped right there.
+
+    Iteration 0 is the screen alone, the same baseline `compare` calls
+    `no_new_experiments`.
+
+    This stays blind exactly as the rest of the harness does: wells come
+    through `Panel.measure`, grading through `confirm`, and nothing here has
+    any idea where the optimum is. Knowing *when* to stop is not knowing
+    *where* to stop.
+    """
+    rows = []
+    for seed in seeds:
+        rng = np.random.default_rng(seed)
+        df = starting_data(n_start_wells, seed=seed, panel=panel)
+        span = panel.bounds[:, 1] - panel.bounds[:, 0]
+
+        x = recommend(df, panel, seed=seed)
+        rows.append({"panel": panel.name, "seed": seed, "iteration": 0,
+                     "wells": len(df), "max_ei": np.nan,
+                     "f_best": float(df.fold_change.max()), "nearest": np.nan,
+                     "confirmed_fold": confirm(x, panel)})
+
+        for i in range(n_iterations):
+            # The polished acquisition maximum, which is the number an in-loop
+            # stopping rule would actually get to test.
+            x, max_ei = maximise(acquisition(df, panel), panel, seed=seed + i)
+            prev = df[panel.columns].values
+            nearest = float(np.min(np.linalg.norm((prev - x) / span, axis=1)))
+
+            panel.record(df, x, rng)
+            rec = recommend(df, panel, seed=seed)
+            rows.append({"panel": panel.name, "seed": seed, "iteration": i + 1,
+                         "wells": len(df), "max_ei": float(max_ei),
+                         "f_best": float(df.fold_change.max()),
+                         "nearest": nearest,
+                         "confirmed_fold": confirm(rec, panel)})
+
+    return pd.DataFrame(rows)
+
+
+def curve_summary(curve, at=None):
+    """Mean, std and worst confirmed fold change at each point in the budget.
+
+    The worst column is the one that carries finding 9: on the mean alone the
+    late wells look like they buy nothing.
+    """
+    table = (curve.groupby("iteration")
+             .confirmed_fold.agg(mean="mean", std="std", worst="min"))
+    return (table if at is None else table.loc[list(at)]).round(3)
+
+
+# The two helpers below differ by one well, and the difference is the whole
+# accounting. `max_ei` and `nearest` at iteration i describe the well the loop
+# is *about to* run, so a rule reading them fires before that well is spent
+# and the run stops having paid for i - 1. `f_best` at iteration i can only be
+# known once well i has been read out, so a rule reading it stops having paid
+# for i. Getting this backwards flatters every EI rule by one well and hides
+# the thing finding 9 turns on -- that an EI threshold can fire before the
+# first well is run at all.
+
+
+def _before(mask):
+    """Wells spent when a rule on the *next* pick first fires.
+
+    `mask` is indexed from iteration 1, and firing at iteration i means well i
+    is never run: the run stops with i - 1 wells spent.
+    """
+    hit = np.flatnonzero(np.asarray(mask))
+    return int(hit[0]) if len(hit) else None
+
+
+def _after(flags, k):
+    """Wells spent when a rule on *results in hand* has held k times running."""
+    run = 0
+    for i, flag in enumerate(flags):
+        run = run + 1 if flag else 0
+        if run >= k:
+            return i + 1
+    return None
+
+
+def _stale(run, k):
+    """Stop after k consecutive wells that fail to raise the best fold change."""
+    fb = run.f_best.values
+    return _after(fb[1:] <= fb[:-1] + 1e-12, k)
+
+
+# The rules finding 9 quotes. Each reads only what the loop has in hand when it
+# fires; none may look at a confirmed grade, which a running lab would not
+# have. The `xi` variant is here because the margin EI already demands is the
+# one scale in the problem that is neither arbitrary nor panel-specific.
+STOPPING_RULES = {
+    "EI < 1e-5": lambda r: _before(r.max_ei.values[1:] < 1e-5),
+    "EI < 1e-6 * f_best": lambda r: _before(
+        r.max_ei.values[1:] < 1e-6 * r.f_best.values[1:]),
+    "EI < 1e-5 * xi": lambda r: _before(r.max_ei.values[1:] < 1e-5 * XI),
+    "no gain for 5": lambda r: _stale(r, 5),
+    "no gain for 8": lambda r: _stale(r, 8),
+    "crowded < 0.02, twice": lambda r: _after(r.nearest.values[1:] < 0.02, 2),
+}
+
+
+def stopping_rules(curve, budget, rules=None, controls=(4, 6, 8)):
+    """What each stopping rule would have cost, against spending the budget.
+
+    `dfold` is the confirmed fold change at the rule's stop minus the fold
+    change at the full budget, so negative means the rule gave up growth.
+
+    The controls stop at a fixed well and are the point of the table. An
+    adaptive rule that saves two wells is worth nothing if stopping at a fixed
+    well does the same, and without them a rule that looks clever is only
+    being read against the one arm it was always going to beat.
+    """
+    rules = STOPPING_RULES if rules is None else rules
+    runs = {seed: g.sort_values("iteration").reset_index(drop=True)
+            for seed, g in curve.groupby("seed")}
+    full = {seed: float(r.confirmed_fold.iloc[budget]) for seed, r in runs.items()}
+    rows = []
+
+    def score(name, stops):
+        wells = np.array([budget if stops[s] is None else min(stops[s], budget)
+                          for s in runs])
+        dfold = np.array([float(runs[s].confirmed_fold.iloc[w]) - full[s]
+                          for s, w in zip(runs, wells)])
+        rows.append({"rule": name, "wells_mean": wells.mean(),
+                     "wells_min": wells.min(), "dfold_mean": dfold.mean(),
+                     "dfold_std": dfold.std(ddof=1), "dfold_worst": dfold.min(),
+                     "runs_losing_1": int(np.sum(dfold < -1.0))})
+
+    for k in controls:
+        if k <= budget:
+            score(f"[control] always stop at {k}", {s: k for s in runs})
+    for name, rule in rules.items():
+        score(name, {s: rule(r) for s, r in runs.items()})
+
+    return pd.DataFrame(rows).round(3)
+
+
+def ei_predicts_remaining(curve, budget):
+    """Does the acquisition maximum say how much is left to gain?
+
+    A stopping rule needs EI to fall as the remaining gain falls. This
+    measures whether it does, which is the question underneath every rule in
+    `STOPPING_RULES` and the reason none of them works.
+    """
+    ei, remaining = [], []
+    for _, g in curve.groupby("seed"):
+        g = g.sort_values("iteration").reset_index(drop=True)
+        final = float(g.confirmed_fold.iloc[budget])
+        for i in range(1, budget + 1):
+            ei.append(float(g.max_ei.iloc[i]))
+            remaining.append(final - float(g.confirmed_fold.iloc[i]))
+
+    ei, remaining = np.array(ei), np.array(remaining)
+    quiet = ei < np.quantile(ei, 0.25)
+    rho, p = spearmanr(ei, remaining)
+    return {"rho": round(float(rho), 3), "p": round(float(p), 4), "n": len(ei),
+            "remaining_when_ei_lowest": round(float(remaining[quiet].mean()), 3),
+            "remaining_otherwise": round(float(remaining[~quiet].mean()), 3)}
+
+
 def summarize(results, by="method"):
     return (results.groupby(by, sort=False)
             .agg(confirmed_mean=("confirmed_fold", "mean"),
@@ -365,6 +557,21 @@ if __name__ == "__main__":
     print("\n=== Six nutrients, from a 30-well screen, 30 more experiments ===")
     print(summarize(compare(seeds=range(8), n_iterations=30, n_start_wells=30,
                             panel=SIX_NUTRIENT)))
+    # Finding 9: what each well buys, and whether anything the loop can see
+    # says when to stop buying.
+    for cfg in CURVE_CONFIGS:
+        run, budget = cfg["run"], cfg["budget"]
+        print(f"\n=== Graded after every well, {run['panel'].name}: "
+              f"{run['n_start_wells']}-well screen, {run['n_iterations']} "
+              f"experiments, {len(run['seeds'])} seeds ===")
+        curve = learning_curve(**run)
+        print(curve_summary(curve, at=cfg["marks"]).to_string())
+        print(f"\n--- stopping rules against the {budget}-experiment budget "
+              f"(dfold < 0 means the rule gave up growth) ---")
+        print(stopping_rules(curve, budget).to_string(index=False))
+        print("--- does EI predict the gain still left? "
+              f"{ei_predicts_remaining(curve, budget)}")
+
     print("\n=== Which nutrients the GP thinks matter, and when to believe it ===")
     for n_wells in (30, 240):
         ranking, agreement = relevance_ranking(SIX_NUTRIENT, n_wells)
