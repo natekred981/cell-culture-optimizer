@@ -15,7 +15,8 @@ import pytest
 
 from src.evaluation import confirm, starting_data
 from src.generate_dataset import GLUCOSE_MM, GLUTAMINE_MM
-from src.optimizer import SEARCH_BOUNDS, build_grid, run_optimization
+from src.optimizer import (SEARCH_BOUNDS, build_grid, recommend,
+                           run_optimization)
 from src.panel import TWO_NUTRIENT, Nutrient, Panel
 from src.simulation import simulation_formula
 
@@ -100,10 +101,39 @@ def test_a_data_derived_box_can_exclude_the_optimum():
 
 
 def test_a_lopsided_screen_still_produces_a_good_formulation():
-    """The same screen, searched over the assay's own range, recovers."""
+    """The same screen, searched over the assay's own range, recovers.
+
+    "Recovers" means two things, and neither of them is a score: the
+    recommendation comes off the wall the collapsed box forced it onto, and it
+    beats what that box and the screen alone could reach from identical wells.
+
+    This used to assert `confirm(x) > 12.0`, which was wrong in the way this
+    project keeps warning about. Measured over the same 15 seeds the README
+    reports, four runs confirm below 12.0 -- 11.74, 11.98, 10.36 and 10.09 --
+    so the threshold demanded better-than-typical performance from one seed
+    and happened to get it, passing by 0.11 on the pinned dependencies. A
+    reviewer running Python 3.13 and older libraries saw 10.36 and a failure;
+    the fitted kernel moves with the optimiser underneath it, and 10.36 is an
+    ordinary outcome of this optimizer rather than a bug.
+
+    So the assertion is on geometry and on a paired comparison, per the
+    convention in CLAUDE.md: costs drift as the pipeline improves, and a
+    threshold that survives only on one set of library versions is not pinning
+    the behaviour it claims to pin. Measured here: the cramped box lands in
+    the corner at 9.771 and the screen alone reaches 9.823, against 12.11 for
+    the assay-range box.
+    """
     start = starting_data(5, seed=8)
     _, x = run_optimization(start, seed=8, verbose=False)
-    assert confirm(x, TWO_NUTRIENT) > 12.0
+
+    # The failure this guards: finding 2's cramped box pinned glutamine to its
+    # wall and glucose to the opposite one. A recovered run sits inside both.
+    assert G_LO + 0.5 < x[0] < G_HI - 0.5, "glucose pinned to a wall"
+    assert Q_LO + 0.1 < x[1] < Q_HI - 0.1, "glutamine pinned to a wall"
+
+    recovered = confirm(x, TWO_NUTRIENT)
+    screen_only = confirm(recommend(start, TWO_NUTRIENT, seed=8), TWO_NUTRIENT)
+    assert recovered > screen_only, "the budget bought nothing"
 
 
 def test_a_finished_run_is_only_rarely_pinned_to_a_wall():

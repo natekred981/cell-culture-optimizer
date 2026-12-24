@@ -1,8 +1,8 @@
 # Explaining this project
 
 A short account of what the project does and why each piece is the way it is.
-Everything here is drawn from the README's findings; nothing in it is new. Every
-number came from a run, and `README.md` says which one.
+Everything here is drawn from the findings; nothing in it is new. Every number
+came from a run, and [`findings.md`](findings.md) says which one.
 
 The one thing to keep straight while reading: **the response surface is
 invented.** This project makes claims about optimizers, not about chicken cells.
