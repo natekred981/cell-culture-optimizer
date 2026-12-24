@@ -15,12 +15,12 @@ from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
-from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.lines import Line2D
 
 from src.evaluation import confirm, run_random_search, spread, starting_data
 from src.optimizer import build_grid, run_optimization
 from src.panel import TWO_NUTRIENT
+from src.plot_style import ACCENT, BLUES, INK, NEUTRAL, SURFACE
 from src.simulation import simulation_formula
 
 OUTPUT = Path(__file__).resolve().parent.parent / "figures" / "search_paths.png"
@@ -28,15 +28,8 @@ SEED = 5  # the clearest illustration: at xi = 0.01 this run clusters and lands 
 N_START_WELLS = 5
 N_ITERATIONS = 10
 
-# Sequential blue ramp, light -> dark, for fold change (a magnitude).
-BLUE_STEPS = ["#cce3fd", "#b6d5f8", "#9dc8f7", "#84b9f3", "#6aabf1", "#519ced",
-              "#338ced", "#257de0", "#2370cd", "#1b64be", "#1757ac", "#0f4a96", "#0e3d7e"]
-BLUES = LinearSegmentedColormap.from_list("blues", BLUE_STEPS)
-
-ACCENT = "#f47230"     # the experiments each method chose
-NEUTRAL = "#666666"    # secondary text / starting wells
-INK = "#191919"        # primary text / the final recommendation
-SURFACE = "#ffffff"
+# Palette lives in `plot_style`, shared with `plot_results`, so the figures
+# cannot drift apart. The values are unchanged from when they lived here.
 
 
 def true_surface(grid, n=240):

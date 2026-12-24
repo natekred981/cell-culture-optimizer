@@ -59,6 +59,24 @@ def test_the_harness_cannot_see_the_response_surface():
     assert not any("simulation_formula" in name for name in imported)
 
 
+def test_the_harness_cannot_see_the_surface_through_a_plotting_module():
+    """The same constraint, one import deeper.
+
+    `plot_search` and `plot_results` are allowed to import the simulator --
+    a figure of a response surface has to draw the response surface -- and
+    they both import the harness to grade what they draw. That makes them a
+    route by which the truth could reach `evaluation` without the direct
+    import the test above forbids: one `from src.plot_results import ...` and
+    the grader has `simulation_formula` in scope.
+
+    Nothing would look wrong if it happened, which is the reason it is pinned.
+    The dependency runs one way only: figures may read the harness, the
+    harness may not read the figures.
+    """
+    imported = imported_modules(EVALUATION)
+    assert not any(name.startswith("src.plot") for name in imported)
+
+
 def test_the_harness_hardcodes_no_optimum():
     """No concentration from the answer, written down anywhere in the grader."""
     source = EVALUATION.read_text()
